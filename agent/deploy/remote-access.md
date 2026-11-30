@@ -1,6 +1,6 @@
 # 远程访问部署说明
 
-目标：手机、平板或其他电脑通过 `https://kb.dreamtohaha.fun:8443` 把内容发到家里 Mac 上运行的 agent，同时不把 agent 直接暴露到公网。
+目标：手机、平板或其他电脑通过 `https://kb.dreamtohaha.fun:8443` 登录后查看知识库、新增富文本笔记，同时不把 agent 直接暴露到公网。
 
 链路：
 
@@ -14,8 +14,8 @@
 
 > VPS 只运行 Caddy 和 SSH 服务，不安装本项目的 agent，也不保存知识库数据。
 > agent、SQLite、原始 JSON 和 Markdown 全部留在 Mac 上；VPS 只做 TLS 终止和中转。
-> 公网只暴露手动收藏页（`/capture`）、登录/会话、图片上传、`POST /ingest` 和 `GET /health`；
-> 其余 Web UI 与 `/api/*` 仍仅限本机。
+> 公网可以加载 Web UI 静态页；`/api/*`、`/ingest`、`/uploads/*` 都需要 Bearer Token 或密码会话。
+> 登录后可以查看知识库、搜索内容，并从侧栏「新增内容」进入富文本收藏页。
 >
 > 本机 VPS 的 443 已被 xray Reality 占用（伪装 SNI 为 `www.sfgate.com`），
 > 因此 kb 使用 Caddy 已在监听的 8443；如果 443 空闲，可去掉站点地址里的 `:8443`。
@@ -105,7 +105,7 @@ sudo systemctl status caddy --no-pager
 
 > 不要用 `systemctl reload caddy`：现有 Caddyfile 里是 `admin off`，reload 无法连接本地 admin API，会报 `connect: connection refused`。改配置后用 `restart`。
 
-默认配置反代 `/capture*`、`/style.css`、`/api/auth/*`、`/api/uploads`、`/ingest*` 和 `/health*`，其他路径返回 404。这样即使域名被扫描到，完整的 Web UI、`/api/entries` 等管理接口也不会暴露在公网。如果确实需要远程打开完整 Web UI，再按 Caddyfile 末尾的注释改为全站反代；API 仍然需要 Bearer Token 或密码登录。
+默认配置把完整 Web UI、`/capture`、`/api/*`、`/uploads/*`、`/ingest` 和 `/health` 都反代到本机 agent。页面静态资源可以公开加载，但除 `/health`、登录和会话状态外，数据和图片请求都需要 Bearer Token 或密码会话；`/api/settings/password` 仍只允许 Token 或本机直连。密码等同于访问整个知识库的凭证，请使用强密码。
 
 Caddy 会自动申请 Let's Encrypt 证书。确保 VPS 安全组/防火墙放行 80 和 8443；SSH 端口 1024 只对你自己的来源 IP 开放更好。
 
@@ -136,18 +136,14 @@ ssh -p 1024 <user>@65.49.209.151 'curl -fsS http://127.0.0.1:8788/health'
 
 返回 JSON 即隧道正常。
 
-## 5. 验证 HTTPS 和收藏页
+## 5. 验证 HTTPS、知识库和收藏页
 
 ```bash
 curl -fsS https://kb.dreamtohaha.fun:8443/health
 curl -fsS -H "Authorization: Bearer <token>" https://kb.dreamtohaha.fun:8443/api/status
 ```
 
-默认配置下第二条应返回 404（`/api/*` 未整体暴露），第一条应返回 agent 的 JSON。若要验证 Token，请在本机执行：
-
-```bash
-curl -fsS -H "Authorization: Bearer <token>" http://127.0.0.1:8787/api/status
-```
+第一条返回 agent 的 JSON；第二条在带有效 Token 时应返回知识库统计。未带凭证访问 `/api/status` 应返回 401。
 
 在插件设置中把「Agent 接收地址」填为：
 
@@ -157,19 +153,21 @@ https://kb.dreamtohaha.fun:8443
 
 Token 填同一个值。插件会调用 `POST https://kb.dreamtohaha.fun:8443/ingest`。
 
-### 手动收藏页和密码
+### 域名登录、查看和新增
 
 1. 在本机打开 `http://127.0.0.1:8787/`，进入「设置 → 远程访问密码」，设置至少 8 位密码。
-2. 手机或其他电脑打开 `https://kb.dreamtohaha.fun:8443`（根路径会跳转到 `/capture`）。
-3. 输入密码后，可以粘贴文字、图片、链接，选择处理方式并保存。图片先上传到本机 `data/uploads/`，远程图片只保存 URL。
-4. Token 仍然有效：收藏页登录框底部可以切换为 Token 登录；插件继续使用 Bearer Token。
+2. 手机或其他电脑打开 `https://kb.dreamtohaha.fun:8443`，输入密码登录。
+3. 登录后默认进入「全部内容」，可以搜索、按分类筛选、打开条目详情（富文本正文和图片会一起显示）。
+4. 侧栏「新增内容」进入 `/capture`：没有单独标题字段，正文使用富文本编辑器，支持加粗、斜体、小标题、列表、引用、链接和插图；保存后回到列表即可看到。
+5. 收藏页右上角「查看知识库」返回主界面。图片上传到本机 `data/uploads/`，远程查看图片同样需要密码会话。
+6. Token 仍然有效：登录框可以切换为 Token 登录；插件继续使用 Bearer Token。
 
 密码只保存 scrypt 哈希到本机 `config.json`；会话保存在本机 SQLite 的 `sessions` 表，默认 30 天过期。修改或清除密码会立即注销所有密码会话。
 
 ## 6. 安全建议
 
 1. 只开放 80/8443（443 留给现有 xray）；SSH 端口限制来源 IP，或至少使用密钥登录并关闭密码登录。
-2. 默认只暴露收藏页、登录、上传、`/ingest` 和 `/health`；不要为了远程看完整 UI 长期放开全站，确需放开时务必保留 Token 和 `security.allowedIps`。
+2. 域名现在反代完整 Web UI；密码登录后拥有知识库的完整操作权限。请使用强密码，不需要远程访问时停止 SSH 隧道或 Caddy 站点。若只想远程查看和新增，后续可以再收紧 Caddy 路由。
 3. Token 至少 32 字节随机值，定期轮换；远程访问密码至少 8 位，不要与常用密码重复。密码会话 Cookie 为 HttpOnly、SameSite=Lax，HTTPS 下自动加 Secure。
 4. 如果使用固定出口 IP，同时配置 Caddy `remote_ip` 和 agent `security.allowedIps` 双层限制。
 5. 不要关闭 agent 的 `rateLimitPerMinute`；登录接口额外限制为每 IP 15 分钟 10 次。远程入口建议保持 60–120。
