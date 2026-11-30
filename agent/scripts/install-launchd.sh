@@ -64,6 +64,17 @@ EOF
 
 launchctl bootout "gui/$UID_VALUE" "$PLIST" 2>/dev/null || true
 pkill -f "$TARGET/app/server.js" 2>/dev/null || true
+pkill -f "node app/server.js" 2>/dev/null || true
+PORT_VALUE="${KB_PORT:-}"
+if [[ -z "$PORT_VALUE" && -f "$TARGET/config.json" ]]; then
+  PORT_VALUE="$("$NODE_BIN" -e "try{const c=require('$TARGET/config.json');process.stdout.write(String(c.port||8787))}catch{process.stdout.write('8787')}" 2>/dev/null || true)"
+fi
+PORT_VALUE="${PORT_VALUE:-8787}"
+OLD_PIDS="$(lsof -ti "tcp:$PORT_VALUE" -sTCP:LISTEN 2>/dev/null || true)"
+if [[ -n "$OLD_PIDS" ]]; then
+  # 只结束仍占用配置端口的旧 agent；launchd 随后会启动新进程。
+  kill $OLD_PIDS 2>/dev/null || true
+fi
 sleep 1
 launchctl bootstrap "gui/$UID_VALUE" "$PLIST"
 launchctl kickstart -k "gui/$UID_VALUE/$LABEL"

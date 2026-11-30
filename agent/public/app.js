@@ -2096,14 +2096,16 @@
         onclick: () => openCategoryDialog({ mode: 'edit', category })
       })
     );
-    actions.append(
-      el('button', {
-        class: 'btn btn-sm btn-danger',
-        type: 'button',
-        text: '归档',
-        onclick: () => openArchiveDialog(category)
-      })
-    );
+    if (category.key !== 'inbox') {
+      actions.append(
+        el('button', {
+          class: 'btn btn-sm btn-danger',
+          type: 'button',
+          text: '归档',
+          onclick: () => openArchiveDialog(category)
+        })
+      );
+    }
     row.append(actions);
     return row;
   }
