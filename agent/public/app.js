@@ -2304,14 +2304,96 @@
     }
   }
 
-  async function refreshPasswordSettings() {
+  const PASSWORD_MASK = '••••••••••••';
+  let passwordConfigured = false;
+  let passwordMasked = false;
+  let passwordDirty = false;
+
+  function passwordFields() {
+    return [$('#settings-password'), $('#settings-password-confirm')].filter(Boolean);
+  }
+
+  function passwordToggleFor(input) {
+    return input ? document.querySelector(`[data-password-toggle="${input.id}"]`) : null;
+  }
+
+  function resetPasswordToggle(input) {
+    if (!input) return;
+    input.type = 'password';
+    const button = passwordToggleFor(input);
+    if (!button) return;
+    button.textContent = '显示';
+    button.setAttribute('aria-label', '显示密码');
+  }
+
+  function setPasswordBadge(configured) {
     const stateNode = $('#settings-password-state');
+    if (stateNode) stateNode.textContent = configured ? '已设置' : '未设置';
     const clearButton = $('#btn-clear-password');
+    if (clearButton) clearButton.disabled = !configured;
+  }
+
+  function applyPasswordMask(configured, { force = false } = {}) {
+    passwordConfigured = Boolean(configured);
+    const inputs = passwordFields();
+    if (!force && (passwordDirty || inputs.includes(document.activeElement))) return;
+    passwordMasked = passwordConfigured;
+    passwordDirty = false;
+    for (const input of inputs) {
+      input.value = passwordConfigured ? PASSWORD_MASK : '';
+      resetPasswordToggle(input);
+    }
+  }
+
+  function resetPasswordForm() {
+    passwordConfigured = false;
+    passwordMasked = false;
+    passwordDirty = false;
+    for (const input of passwordFields()) {
+      input.value = '';
+      resetPasswordToggle(input);
+    }
+    setPasswordBadge(false);
+  }
+
+  function beginPasswordEdit() {
+    if (!passwordMasked) return;
+    passwordMasked = false;
+    passwordDirty = false;
+    for (const input of passwordFields()) input.value = '';
+  }
+
+  function maybeRestorePasswordMask() {
+    if (!passwordConfigured || passwordDirty) return;
+    const inputs = passwordFields();
+    if (inputs.some((input) => input.value)) return;
+    passwordMasked = true;
+    for (const input of inputs) {
+      input.value = PASSWORD_MASK;
+      resetPasswordToggle(input);
+    }
+  }
+
+  function togglePasswordVisibility(button) {
+    const input = document.getElementById(button.dataset.passwordToggle || '');
+    if (!input) return;
+    if (input.value === PASSWORD_MASK) {
+      toast('密码只保存哈希，无法查看原文；输入新密码可覆盖');
+      return;
+    }
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    button.textContent = show ? '隐藏' : '显示';
+    button.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+  }
+
+  async function refreshPasswordSettings() {
     try {
       const data = await api('/api/settings');
-      if (stateNode) stateNode.textContent = data.passwordConfigured ? '已设置' : '未设置';
-      if (clearButton) clearButton.disabled = !data.passwordConfigured;
+      setPasswordBadge(data.passwordConfigured);
+      applyPasswordMask(data.passwordConfigured);
     } catch {
+      const stateNode = $('#settings-password-state');
       if (stateNode) stateNode.textContent = '无法读取';
     }
   }
@@ -2321,6 +2403,11 @@
     const confirmInput = $('#settings-password-confirm');
     const password = passwordInput?.value || '';
     const confirm = confirmInput?.value || '';
+    if (passwordMasked || (passwordConfigured && !passwordDirty)) {
+      toast('密码已设置；要修改请输入新密码');
+      passwordInput?.focus();
+      return;
+    }
     if (password.length < 8) {
       toast('密码至少需要 8 位');
       passwordInput?.focus();
@@ -2334,11 +2421,11 @@
     const button = $('#btn-save-password');
     if (button) button.disabled = true;
     try {
-      await api('/api/settings/password', { method: 'POST', body: { password, confirm } });
-      if (passwordInput) passwordInput.value = '';
-      if (confirmInput) confirmInput.value = '';
-      toast('远程访问密码已设置');
-      await refreshPasswordSettings();
+      const data = await api('/api/settings/password', { method: 'POST', body: { password, confirm } });
+      setPasswordBadge(data.passwordConfigured);
+      applyPasswordMask(data.passwordConfigured, { force: true });
+      for (const input of passwordFields()) input.blur();
+      toast('远程访问密码已设置，密码框以星号显示');
     } catch (err) {
       notifyError(err);
     } finally {
@@ -2351,13 +2438,15 @@
     const button = $('#btn-clear-password');
     if (button) button.disabled = true;
     try {
-      await api('/api/settings/password', { method: 'POST', body: { clear: true } });
+      const data = await api('/api/settings/password', { method: 'POST', body: { clear: true } });
+      setPasswordBadge(data.passwordConfigured);
+      applyPasswordMask(data.passwordConfigured, { force: true });
+      for (const input of passwordFields()) input.blur();
       toast('远程访问密码已清除');
-      await refreshPasswordSettings();
     } catch (err) {
       notifyError(err);
     } finally {
-      if (button) button.disabled = false;
+      if (button) button.disabled = !passwordConfigured;
     }
   }
 
@@ -2442,14 +2531,27 @@
       $('#settings-token').value = state.token;
       updateEndpoint();
       $('#settings-status').textContent = '未检查';
-      $('#settings-password').value = '';
-      $('#settings-password-confirm').value = '';
+      resetPasswordForm();
       refreshPasswordSettings().catch(() => {});
       openDialog($('#settings-dialog'));
     });
     $('#btn-test')?.addEventListener('click', () => checkConnection());
     $('#btn-save-password')?.addEventListener('click', () => saveRemotePassword());
     $('#btn-clear-password')?.addEventListener('click', () => clearRemotePassword());
+    for (const button of $$('[data-password-toggle]')) {
+      button.addEventListener('click', () => togglePasswordVisibility(button));
+    }
+    for (const input of [$('#settings-password'), $('#settings-password-confirm')]) {
+      input?.addEventListener('focus', beginPasswordEdit);
+      input?.addEventListener('input', () => { passwordDirty = true; });
+      input?.addEventListener('blur', maybeRestorePasswordMask);
+      input?.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          saveRemotePassword();
+        }
+      });
+    }
     $('#btn-copy-endpoint')?.addEventListener('click', async () => {
       const value = $('#settings-endpoint')?.value || '';
       try {

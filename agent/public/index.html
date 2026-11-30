@@ -150,13 +150,22 @@
             <p class="muted small settings-hint">
               设置后，可以在手机或其他电脑上打开域名的 <code>/capture</code> 页面，输入密码保存内容。Token 仍然有效。
             </p>
+            <p class="muted small settings-hint">
+              设置后会以星号显示；密码只保存哈希，无法查看原文，输入新密码即可覆盖。
+            </p>
             <label class="field">
               <span>新密码</span>
-              <input id="settings-password" type="password" autocomplete="new-password" placeholder="至少 8 位" />
+              <div class="password-input-wrap">
+                <input id="settings-password" type="password" autocomplete="new-password" placeholder="至少 8 位" />
+                <button type="button" class="password-toggle" data-password-toggle="settings-password" aria-label="显示新密码">显示</button>
+              </div>
             </label>
             <label class="field">
               <span>确认密码</span>
-              <input id="settings-password-confirm" type="password" autocomplete="new-password" placeholder="再输入一次" />
+              <div class="password-input-wrap">
+                <input id="settings-password-confirm" type="password" autocomplete="new-password" placeholder="再输入一次" />
+                <button type="button" class="password-toggle" data-password-toggle="settings-password-confirm" aria-label="显示确认密码">显示</button>
+              </div>
             </label>
             <div class="dialog-actions">
               <button type="button" id="btn-save-password" class="btn">设置密码</button>
