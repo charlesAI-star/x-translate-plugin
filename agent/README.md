@@ -8,6 +8,8 @@
 - 分类：固定的一级分类需你批准才能调整，非固定一级分类和二级分类可由每周 Agent 自主调整
 - 处理模式：`save`（只保存）/ `classify`（只整理分类）/ `full`（整理并分析）
 - 媒体与推文串：保存图片、视频封面、时长和同一作者的整串推文
+- 手动收藏页：打开 `/capture` 粘贴文字、链接或图片，也可以从手机通过域名访问
+- 认证：Bearer Token 或密码登录（密码哈希保存在本机，会话保存在 SQLite）
 - 运行方式：macOS `launchd` 开机自启与崩溃重启；可选 SSH 反向隧道 + Caddy HTTPS 远程访问
 
 ---
@@ -26,7 +28,7 @@
 node agent/server.js
 ```
 
-打开 <http://127.0.0.1:8787>。
+打开 <http://127.0.0.1:8787> 进入知识库管理页；手动收藏页在 <http://127.0.0.1:8787/capture>。设置远程密码后，手机或另一台电脑可以打开域名的 `/capture` 登录使用。
 
 插件设置：
 
@@ -95,7 +97,9 @@ Agent 会禁用 Claude CLI 的工具（Bash、文件读写、Web 访问等），
 - **每周报告**：查看历史周报、分类变化、手动分类被覆盖的条目、一级分类提案；可以取消/恢复任务或回滚本次分类调整。
 - **分类总结**：每次全量整理后按一级分类生成，可导出 Markdown。
 - **分类管理**：新建一级/二级分类、改名、归档；一级分类可切换「固定 / 取消固定」。固定分类的改名和归档由 Agent 生成提案，非固定分类由 Agent 直接执行。
-- **设置**：配置访问 Token（只保存在浏览器 `localStorage`），复制插件接收地址。
+- **设置**：配置访问 Token（只保存在浏览器 `localStorage`），复制插件接收地址；设置或清除远程访问密码。设置密码后，其他设备可以通过域名的 `/capture` 页面登录、粘贴文字/图片/链接并保存。
+
+手动收藏页（`/capture`）会自动从文本中提取链接和远程图片 URL，也可以直接粘贴剪贴板图片、拖拽或选择本地图片。上传图片保存在本机 `data/uploads/`，保存时归属到条目，彻底删除条目时一并清理。
 
 移动、删除、添加想法只会在你主动操作时发生，Agent 不会自动执行。
 
@@ -182,12 +186,20 @@ node agent/cli.js status --endpoint http://127.0.0.1:8787 --token your-token
 
 ## HTTP API
 
-除 `/health` 和 `/ingest` 外，`/api/*` 在配置了 Token 时都需要 `Authorization: Bearer <token>`。
+除 `/health`、`/ingest` 和 `/api/auth/*` 外，`/api/*` 需要 Bearer Token 或有效的密码会话 Cookie。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
+| `GET` | `/capture` | 手动收藏页（公开静态页，登录后调用 API） |
 | `GET` | `/health` | 健康检查，公开 |
-| `POST` | `/ingest` | 接收 `xtr.capture/1` |
+| `POST` | `/ingest` | 接收 `xtr.capture/1`，需要 Token 或密码会话 |
+| `POST` | `/api/uploads` | 上传图片（PNG/JPEG/WebP/GIF，最大 10 MB），需要 Token 或密码会话 |
+| `GET` | `/uploads/:file` | 读取本机上传的图片（仅本机使用） |
+| `POST` | `/api/auth/login` | 密码登录，设置会话 Cookie |
+| `GET` | `/api/auth/session` | 当前登录状态 |
+| `POST` | `/api/auth/logout` | 注销当前密码会话 |
+| `GET` | `/api/settings` | 读取是否已设置密码 |
+| `POST` | `/api/settings/password` | 设置/清除密码，仅 Token 或本机直连可调用 |
 | `GET` | `/api/status` | 统计、队列、LLM、当前周任务 |
 | `GET` | `/api/entries` | 列表，支持 `q/category/status/deleted/date/sort/limit/offset`；`status` 可用逗号分隔 |
 | `GET/PATCH/DELETE` | `/api/entries/:id` | 详情；PATCH 支持移动分类、删除、恢复；DELETE 彻底删除回收站条目（`?force=1` 可直接删除正式条目） |
@@ -286,7 +298,7 @@ Claude CLI 的 `ANTHROPIC_BASE_URL` 等环境变量应写在 `~/.claude/settings
 | 环境变量 | 说明 |
 | --- | --- |
 | `KB_PORT` / `KB_HOST` | 监听地址，默认 `127.0.0.1:8787` |
-| `KB_TOKEN` | 访问 Token；设置为空字符串表示关闭认证 |
+| `KB_TOKEN` | 访问 Token；设置为空字符串表示不启用 Token 认证（仍可启用密码） |
 | `KB_DATA_DIR` | 数据目录 |
 | `KB_CONFIG` | 配置文件路径 |
 | `KB_LLM_PROVIDER` | `claude-cli` 或 `mock` |
@@ -312,20 +324,36 @@ Claude CLI 的 `ANTHROPIC_BASE_URL` 等环境变量应写在 `~/.claude/settings
 - `trustProxy`：仅当服务在回环地址且前面有可信反向代理时开启，才会读取 `X-Forwarded-For`。
 - `rateLimitPerMinute`：`/api/*` 与 `/ingest` 的每 IP 每分钟请求上限；本机回环地址在未开启 `trustProxy` 时不受限。
 
+远程密码配置（由设置页自动写入，不要手写哈希）：
+
+```json
+{
+  "auth": {
+    "passwordHash": "",
+    "sessionDays": 30
+  }
+}
+```
+
+- `passwordHash`：scrypt 哈希；为空表示未启用密码。
+- `sessionDays`：密码会话有效期，1–365 天，默认 30 天。
+
 ---
 
 ## 安全
 
-- 默认只监听 `127.0.0.1`；监听非回环地址必须设置 `token`，否则服务拒绝启动。
+- 默认只监听 `127.0.0.1`；监听非回环地址必须设置 `token` 或远程访问密码，否则服务拒绝启动。
 - 插件内容按不可信数据处理：不执行正文指令、不自动访问正文链接、不把正文当系统提示词。
 - 模型通过 Claude CLI 无头模式运行，显式清空内置工具、忽略 MCP 配置，并默认使用 safe mode；不要让模型获得 Bash、文件、浏览器等工具。
 - Token 建议只通过环境变量或本地 `config.json` 提供；`agent/config.json` 已被 Git 忽略，部署脚本创建运行配置时会设为 `0600`。不要把 token 写进提交、命令行历史或截图。
+- 密码只保存 scrypt 哈希；会话令牌以 SHA-256 哈希存入 SQLite，Cookie 为 `HttpOnly`、`SameSite=Lax`，HTTPS 下自动加 `Secure`。修改或清除密码会注销所有密码会话。
 - API 不发送 CORS 头；Web UI 与 API 同源；所有 `/api/*` 写操作要求 `application/json`，避免普通表单跨站触发。
 - Markdown 渲染会转义 HTML，链接只允许 `http/https`。
+- 扩展采集只保存远程媒体 URL，不下载；手动收藏页上传的图片会保存在本机 `data/uploads/`，不会暴露到公网（Caddy 默认不反代 `/uploads/*`）。
 - 日志不记录请求正文和 Token。
 - 媒体只保存 URL，不下载；CSP 允许 `https:` 图片和媒体，但不会执行远程脚本。
 
-远程部署建议：反向代理 + HTTPS + 强 Token + 来源 IP 限制，完整步骤见 [deploy/remote-access.md](deploy/remote-access.md)。
+远程部署建议：反向代理 + HTTPS + 强 Token 或远程密码 + 来源 IP 限制，完整步骤见 [deploy/remote-access.md](deploy/remote-access.md)。
 
 ---
 
@@ -355,6 +383,10 @@ Agent 测试使用临时数据目录和 mock Claude 响应，不会调用真实�
 **插件显示 401**
 
 `config.json` 或 `KB_TOKEN` 配置了 `token`，插件设置里的 Token 必须一致。Web UI 也需要在「设置」里填写同一个 Token。
+
+**手机上打开域名，收藏页提示还没有设置密码？**
+
+先在本机 `http://127.0.0.1:8787/` 的「设置 → 远程访问密码」设置至少 8 位密码；也可以在收藏页底部切换为 Token 登录。远程入口默认只暴露 `/capture`、登录、图片上传、`/ingest` 和 `/health`，完整管理页仍只在本机。
 
 **周任务没有自动运行**
 
