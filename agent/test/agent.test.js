@@ -262,6 +262,7 @@ test('serves the public capture page and its assets', async () => {
   assert.match(html, /style\.css/);
   const policy = page.headers.get('content-security-policy') || '';
   assert.match(policy, /img-src[^;]*blob:/);
+  assert.equal((await fetch(`${base}/capture/`)).status, 200);
 
   const script = await fetch(`${base}/capture.js`);
   assert.equal(script.status, 200);
@@ -495,6 +496,13 @@ test('rejects unauthorized, wrong content type and oversized bodies', async () =
     body: { schema: 'other' }
   });
   assert.equal(badSchema.status, 400);
+
+  const notAnObject = await fetch(`${base}/ingest`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' },
+    body: 'null'
+  });
+  assert.equal(notAnObject.status, 400);
 });
 
 test('save mode persists raw data and does not call the model', async () => {

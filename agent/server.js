@@ -258,11 +258,16 @@ function readBody(req, limit) {
 async function readJson(req, limit = MAX_API_BYTES) {
   const text = await readBody(req, limit);
   if (!text.trim()) return {};
+  let parsed;
   try {
-    return JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     throw new HttpError(400, 'invalid_json', 'JSON 格式无效');
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'invalid_json', 'JSON 请求体必须是对象');
+  }
+  return parsed;
 }
 
 function readBuffer(req, limit) {
@@ -323,6 +328,7 @@ function serveStatic(req, res, pathname) {
     '/app.js': 'app.js',
     '/style.css': 'style.css',
     '/capture': 'capture.html',
+    '/capture/': 'capture.html',
     '/capture.html': 'capture.html',
     '/capture.js': 'capture.js',
     '/capture.css': 'capture.css'
