@@ -1361,26 +1361,36 @@
     if (!content) return;
     clear(content);
 
-    const years = [];
-    const nowYear = new Date().getFullYear();
-    for (let year = nowYear; year >= nowYear - 4; year -= 1) years.push(year);
-    const controls = el('div', { class: 'activity-controls' });
-    const addRange = (label, year) => {
-      const active = year === state.activityYear || (year === null && state.activityYear === null);
-      controls.append(
-        el('button', {
-          class: `btn btn-sm ${active ? 'btn-primary' : ''}`.trim(),
-          type: 'button',
-          text: label,
-          onclick: () => {
-            state.activityYear = year;
-            renderActivityView();
-          }
-        })
-      );
-    };
-    addRange('最近一年', null);
-    for (const year of years) addRange(`${year} 年`, year);
+    const yearSet = new Set(
+      (Array.isArray(data.years) ? data.years : [])
+        .map((value) => Number(value))
+        .filter((value) => Number.isInteger(value) && value >= 2000 && value <= 2100)
+    );
+    yearSet.add(new Date().getFullYear());
+    const activeYear = Number(state.activityYear);
+    if (Number.isInteger(activeYear) && activeYear >= 2000 && activeYear <= 2100) {
+      yearSet.add(activeYear);
+    }
+    const years = [...yearSet].sort((a, b) => b - a);
+    const rangeSelect = el(
+      'select',
+      {
+        class: 'select',
+        'aria-label': '选择时间范围',
+        onchange: (event) => {
+          const value = event.target.value;
+          state.activityYear = value === 'recent' ? null : Number(value);
+          renderActivityView();
+        }
+      },
+      el('option', { value: 'recent', text: '最近一年' }),
+      years.map((year) => el('option', { value: String(year), text: `${year} 年` }))
+    );
+    rangeSelect.value =
+      Number.isInteger(activeYear) && activeYear >= 2000 && activeYear <= 2100
+        ? String(activeYear)
+        : 'recent';
+    const controls = el('div', { class: 'activity-controls' }, rangeSelect);
 
     content.append(
       el(

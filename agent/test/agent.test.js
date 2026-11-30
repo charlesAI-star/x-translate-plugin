@@ -1062,6 +1062,9 @@ test('activity and date filters report daily counts', async () => {
   assert.ok(activity.data.totals.added >= 3);
   assert.ok(activity.data.activeDays >= 1);
   assert.ok(activity.data.days.every((day) => typeof day.total === 'number'));
+  assert.ok(Array.isArray(activity.data.years));
+  assert.ok(activity.data.years.every((year) => Number.isInteger(year)));
+  assert.ok(activity.data.years.includes(new Date().getFullYear()));
 
   const dated = await api('/api/entries?date=2026-11-25');
   assert.equal(dated.status, 200);

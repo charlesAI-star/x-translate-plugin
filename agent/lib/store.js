@@ -819,10 +819,35 @@ export function getActivity({ year = null, days = 365 } = {}) {
     },
     { added: 0, notes: 0, moves: 0, weekly: 0, analyzed: 0, total: 0 }
   );
+  const yearRows = db.prepare(`
+    SELECT DISTINCT y FROM (
+      SELECT strftime('%Y', received_at, 'localtime') AS y FROM captures
+      UNION ALL
+      SELECT strftime('%Y', created_at, 'localtime') AS y FROM notes
+      UNION ALL
+      SELECT strftime('%Y', created_at, 'localtime') AS y FROM events
+      UNION ALL
+      SELECT strftime('%Y', finished_at, 'localtime') AS y
+      FROM weekly_runs WHERE finished_at IS NOT NULL
+    )
+    WHERE y IS NOT NULL
+    ORDER BY y DESC
+  `).all();
+  const years = [
+    ...new Set(
+      yearRows
+        .map((row) => Number(row.y))
+        .filter((value) => Number.isInteger(value) && value >= 2000 && value <= 2100)
+    )
+  ];
+  const currentYear = today.getFullYear();
+  if (!years.includes(currentYear)) years.unshift(currentYear);
+
   return {
     start,
     end,
     year: scopeYear,
+    years,
     days: list.filter((item) => item.total > 0 || item.analyzed > 0),
     totals,
     activeDays: list.filter((item) => item.total > 0).length
