@@ -35,6 +35,7 @@
     deleted: false,
     q: '',
     sort: 'newest',
+    date: '',
     limit: PAGE_SIZE,
     items: [],
     total: 0,
@@ -47,6 +48,9 @@
     entry: null,
     weekly: null,
     currentWeekly: null,
+    activity: null,
+    activityYear: null,
+    activityLoading: false,
     listDirty: false
   };
 
@@ -335,6 +339,9 @@
     });
     button.append(el('span', { class: 'cat-dot' }));
     button.append(el('span', { text: category.name }));
+    if (level === 'l1' && category.fixed) {
+      button.append(el('span', { class: 'cat-lock', text: '固定' }));
+    }
     row.append(button);
     row.append(el('span', { class: 'cat-count', text: String(category.count || 0) }));
     return row;
@@ -345,6 +352,7 @@
     state.category = key;
     state.status = '';
     state.deleted = false;
+    state.date = '';
     state.limit = PAGE_SIZE;
     state.items = [];
     state.q = '';
@@ -357,6 +365,7 @@
 
   function updateNav() {
     $$('.nav-item').forEach((button) => button.classList.remove('active'));
+    if (state.date) return;
     if (state.view === 'entries') {
       if (state.deleted) {
         const target = $$('.nav-item').find((button) => button.dataset.deleted === '1');
@@ -390,6 +399,7 @@
       if (state.category) params.set('category', state.category);
       if (state.status) params.set('status', state.status);
       if (state.deleted) params.set('deleted', '1');
+      if (state.date) params.set('date', state.date);
       params.set('sort', state.sort);
       params.set('limit', String(state.limit));
       const data = await api(`/api/entries?${params.toString()}`);
@@ -406,6 +416,7 @@
 
   function entriesTitle() {
     if (state.deleted) return '回收站';
+    if (state.date) return `${state.date} 的内容`;
     if (state.category) return categoryName(state.category);
     if (!state.status) return '全部内容';
     if (state.status === 'pending,processing') return '待整理';
@@ -415,6 +426,7 @@
   function entriesSubtitle() {
     if (state.loading && !state.items.length) return '正在加载…';
     if (state.deleted) return `共 ${state.total} 条已删除内容，可恢复或彻底忽略。`;
+    if (state.date) return `该日期共 ${state.total} 条内容。点击活跃记录中的日期可切换范围。`;
     if (state.category) return `该分类下共 ${state.total} 条内容。`;
     return `共 ${state.total} 条内容。超级复制会自动进入这里。`;
   }
@@ -616,6 +628,46 @@
     }
   }
 
+  function mediaGallery(media) {
+    const gallery = el('div', { class: 'media-grid' });
+    for (const item of media || []) {
+      const poster = item.posterUrl || item.previewUrl;
+      const direct = item.url && item.url !== poster ? item.url : '';
+      const fallback = direct || poster;
+      if (!isHttpUrl(fallback)) continue;
+      const figure = el('figure');
+      if (item.type === 'video' && direct) {
+        const video = el('video', { controls: true, preload: 'metadata', src: direct });
+        if (isHttpUrl(poster)) video.setAttribute('poster', poster);
+        figure.append(video);
+      } else {
+        figure.append(
+          el('img', {
+            src: fallback,
+            alt: item.alt || item.caption || (item.type === 'video' ? '视频封面' : '媒体'),
+            loading: 'lazy',
+            referrerpolicy: 'no-referrer'
+          })
+        );
+      }
+      const caption = el('figcaption');
+      caption.append(
+        el('a', {
+          href: fallback,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          text: item.alt || item.caption || (item.type === 'video' ? '视频' : '图片')
+        })
+      );
+      if (item.durationMs) {
+        caption.append(el('span', { class: 'muted small', text: ` · ${Math.round(item.durationMs / 1000)} 秒` }));
+      }
+      figure.append(caption);
+      gallery.append(figure);
+    }
+    return gallery;
+  }
+
   function renderEntryDetail() {
     const entry = state.entry;
     if (!entry) return;
@@ -740,6 +792,14 @@
           onclick: () => restoreEntry()
         })
       );
+      actions.append(
+        el('button', {
+          class: 'btn btn-danger btn-sm',
+          type: 'button',
+          text: '彻底删除',
+          onclick: () => purgeEntry()
+        })
+      );
     }
     if (isHttpUrl(entry.source?.url)) {
       actions.append(
@@ -826,6 +886,41 @@
       body.append(quoted);
     }
 
+    if (entry.thread?.tweets?.length) {
+      const section = el('section', { class: 'detail-section' });
+      section.append(el('h4', { text: `推文串（${entry.thread.tweets.length} 条）` }));
+      const threadAuthor = entry.thread.author?.handle
+        ? `@${entry.thread.author.handle}`
+        : entry.thread.author?.name || '';
+      if (threadAuthor) section.append(el('p', { class: 'muted small', text: threadAuthor }));
+      const list = el('div', { class: 'thread-list' });
+      entry.thread.tweets.forEach((tweet, index) => {
+        const item = el('div', { class: 'thread-item' });
+        item.append(
+          el('div', {
+            class: 'thread-index',
+            text: `${index + 1} / ${entry.thread.tweets.length}${tweet.publishedAt ? ` · ${fmtDate(tweet.publishedAt, false)}` : ''}`
+          })
+        );
+        item.append(el('p', { class: 'thread-text', text: tweet.content?.text || '（这一条没有文本）' }));
+        if (tweet.media?.length) item.append(mediaGallery(tweet.media));
+        if (isHttpUrl(tweet.url)) {
+          item.append(
+            el('a', {
+              class: 'small',
+              href: tweet.url,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              text: '查看这一条'
+            })
+          );
+        }
+        list.append(item);
+      });
+      section.append(list);
+      body.append(section);
+    }
+
     if (entry.links?.length) {
       const section = el('section', { class: 'detail-section' });
       section.append(el('h4', { text: '链接' }));
@@ -852,24 +947,11 @@
     if (entry.media?.length) {
       const section = el('section', { class: 'detail-section' });
       section.append(el('h4', { text: '媒体' }));
-      const list = el('ul', { class: 'media-list' });
-      entry.media.forEach((item, index) => {
-        const label = item.alt || item.caption || `媒体 ${index + 1}`;
-        const url = item.url || item.previewUrl;
-        if (isHttpUrl(url)) {
-          list.append(
-            el(
-              'li',
-              {},
-              el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: label })
-            )
-          );
-        } else {
-          list.append(el('li', { text: label }));
-        }
-      });
-      section.append(list);
-      body.append(section);
+      const gallery = mediaGallery(entry.media);
+      if (gallery.childNodes.length) {
+        section.append(gallery);
+        body.append(section);
+      }
     }
 
     if (entry.l1_summary?.content_html) {
@@ -1137,6 +1219,26 @@
     });
   }
 
+  async function purgeEntry() {
+    const entry = state.entry;
+    if (!entry) return;
+    if (
+      !window.confirm(
+        `彻底删除「${entry.title || entry.id}」？\n\n数据库记录、原始 JSON 和 Markdown 文件都会被删除，无法恢复。`
+      )
+    ) {
+      return;
+    }
+    await run(async () => {
+      await api(`/api/entries/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
+      state.listDirty = true;
+      toast('已彻底删除');
+      closeDialog($('#entry-dialog'));
+      await Promise.all([refreshStatus(), refreshCategories()]);
+      if (state.view === 'entries') loadEntries();
+    });
+  }
+
   function pollEntry(id) {
     if (entryPollTimer) clearInterval(entryPollTimer);
     let attempts = 0;
@@ -1168,6 +1270,220 @@
         }
       }
     }, 2000);
+  }
+
+  /* Activity */
+
+  function pad2(value) {
+    return String(value).padStart(2, '0');
+  }
+
+  function dateKey(date) {
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  }
+
+  function parseDateKey(value) {
+    const [year, month, day] = String(value).split('-').map(Number);
+    return new Date(year, month - 1, day);
+  }
+
+  function activityLevel(total) {
+    if (!total) return 0;
+    if (total >= 10) return 4;
+    if (total >= 6) return 3;
+    if (total >= 3) return 2;
+    return 1;
+  }
+
+  function filterByDate(value) {
+    state.view = 'entries';
+    state.date = value;
+    state.category = '';
+    state.status = '';
+    state.deleted = false;
+    state.q = '';
+    state.limit = PAGE_SIZE;
+    state.items = [];
+    const search = $('#search');
+    if (search) search.value = '';
+    updateNav();
+    $('#topbar')?.classList.remove('hidden');
+    loadEntries();
+  }
+
+  async function renderActivityView() {
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+    content.append(
+      el(
+        'div',
+        { class: 'page-head' },
+        el(
+          'div',
+          {},
+          el('h2', { text: '活跃记录' }),
+          el('p', { text: '每天的知识库活动：新增内容、想法、分类调整与每周整理。' })
+        )
+      )
+    );
+    content.append(el('div', { class: 'muted small', text: '正在加载…' }));
+    state.activityLoading = true;
+    try {
+      const query = state.activityYear ? `?year=${encodeURIComponent(state.activityYear)}` : '?days=365';
+      const data = await api(`/api/activity${query}`);
+      state.activity = data;
+      drawActivity(data);
+    } catch (err) {
+      if (err.code !== 'AUTH_REQUIRED') {
+        clear(content);
+        content.append(
+          el('div', { class: 'empty' }, el('h3', { text: '加载失败' }), el('p', { text: err.message }))
+        );
+      }
+    } finally {
+      state.activityLoading = false;
+    }
+  }
+
+  function drawActivity(data) {
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+
+    const years = [];
+    const nowYear = new Date().getFullYear();
+    for (let year = nowYear; year >= nowYear - 4; year -= 1) years.push(year);
+    const controls = el('div', { class: 'activity-controls' });
+    const addRange = (label, year) => {
+      const active = year === state.activityYear || (year === null && state.activityYear === null);
+      controls.append(
+        el('button', {
+          class: `btn btn-sm ${active ? 'btn-primary' : ''}`.trim(),
+          type: 'button',
+          text: label,
+          onclick: () => {
+            state.activityYear = year;
+            renderActivityView();
+          }
+        })
+      );
+    };
+    addRange('最近一年', null);
+    for (const year of years) addRange(`${year} 年`, year);
+
+    content.append(
+      el(
+        'div',
+        { class: 'page-head' },
+        el(
+          'div',
+          {},
+          el('h2', { text: '活跃记录' }),
+          el('p', { text: '每天的知识库活动：新增内容、想法、分类调整与每周整理。' })
+        ),
+        controls
+      )
+    );
+
+    const totals = data.totals || {};
+    const tiles = [
+      ['活跃天数', data.activeDays || 0],
+      ['新增内容', totals.added || 0],
+      ['想法笔记', totals.notes || 0],
+      ['分类调整', totals.moves || 0],
+      ['每周整理', totals.weekly || 0],
+      ['AI 分析', totals.analyzed || 0]
+    ];
+    const tileRow = el('div', { class: 'stat-row' });
+    for (const [label, value] of tiles) {
+      tileRow.append(
+        el(
+          'div',
+          { class: 'stat-tile' },
+          el('strong', { text: String(value) }),
+          el('span', { text: label })
+        )
+      );
+    }
+    content.append(tileRow);
+
+    const card = el('section', { class: 'heatmap-card' });
+    card.append(el('h3', { text: state.activityYear ? `${state.activityYear} 年活动` : '最近 365 天' }));
+    card.append(heatmap(data));
+
+    const legend = el('div', { class: 'heatmap-legend' });
+    legend.append(el('span', { text: '少' }));
+    for (let level = 0; level <= 4; level += 1) {
+      legend.append(el('i', { class: `heatmap-cell level-${level}` }));
+    }
+    legend.append(el('span', { text: '多' }));
+    card.append(legend);
+    content.append(card);
+  }
+
+  function heatmap(data) {
+    const body = el('div', { class: 'heatmap-body' });
+    const weekdays = el('div', { class: 'heatmap-weekdays' });
+    for (const label of ['', '一', '', '三', '', '五', '']) {
+      weekdays.append(el('span', { text: label }));
+    }
+    const scroll = el('div', { class: 'heatmap-scroll' });
+    const months = el('div', { class: 'heatmap-months' });
+    const grid = el('div', { class: 'heatmap-grid' });
+
+    const byDate = new Map((data.days || []).map((item) => [item.date, item]));
+    const start = parseDateKey(data.start);
+    const end = parseDateKey(data.end);
+    const firstCell = new Date(start);
+    firstCell.setDate(firstCell.getDate() - firstCell.getDay());
+    const lastCell = new Date(end);
+    lastCell.setDate(lastCell.getDate() + (6 - lastCell.getDay()));
+
+    const monthLabels = [];
+    let lastMonth = -1;
+    const cursor = new Date(firstCell);
+    while (cursor <= lastCell) {
+      const key = dateKey(cursor);
+      const inRange = cursor >= start && cursor <= end;
+      const info = byDate.get(key);
+      const total = info?.total || 0;
+      const cell = el('div', {
+        class: `heatmap-cell level-${inRange ? activityLevel(total) : 'empty'}`,
+        title: activityTitle(key, info, inRange)
+      });
+      if (inRange) {
+        cell.dataset.date = key;
+        cell.addEventListener('click', () => filterByDate(key));
+      }
+      grid.append(cell);
+
+      if (inRange && cursor.getDate() === 1 && cursor.getMonth() !== lastMonth) {
+        lastMonth = cursor.getMonth();
+        const offset = Math.round((cursor - firstCell) / 86400000);
+        monthLabels.push({ column: Math.floor(offset / 7) + 1, text: `${cursor.getMonth() + 1}月` });
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    for (const label of monthLabels) {
+      months.append(el('span', { style: `grid-column:${label.column}`, text: label.text }));
+    }
+
+    scroll.append(months, grid);
+    body.append(weekdays, scroll);
+    return body;
+  }
+
+  function activityTitle(key, info, inRange) {
+    if (!inRange) return '';
+    if (!info || (!info.total && !info.analyzed)) return `${key}：没有活动`;
+    const parts = [`${key}：${info.total || 0} 次活动`];
+    if (info.added) parts.push(`新增 ${info.added}`);
+    if (info.notes) parts.push(`想法 ${info.notes}`);
+    if (info.moves) parts.push(`分类调整 ${info.moves}`);
+    if (info.weekly) parts.push(`周整理 ${info.weekly}`);
+    if (info.analyzed) parts.push(`AI 分析 ${info.analyzed}`);
+    return parts.join('\n');
   }
 
   /* Weekly */
@@ -1749,6 +2065,7 @@
     name.append(el('p', { text: category.description || '—' }));
     row.append(name);
     row.append(badge(`${category.count || 0} 条`, 'mode'));
+    if (level === 'l1' && category.fixed) row.append(badge('固定', 'fixed'));
     if (category.created_by === 'agent') row.append(badge('agent 创建', 'mode'));
     const actions = el('div', { class: 'cat-manage-actions' });
     if (level === 'l1') {
@@ -1760,6 +2077,16 @@
           onclick: () => openCategoryDialog({ mode: 'create', parentKey: category.key })
         })
       );
+      if (category.key !== 'inbox') {
+        actions.append(
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            text: category.fixed ? '取消固定' : '固定',
+            onclick: () => toggleFixed(category)
+          })
+        );
+      }
     }
     actions.append(
       el('button', {
@@ -1781,6 +2108,17 @@
     return row;
   }
 
+  async function toggleFixed(category) {
+    await run(async () => {
+      await api(`/api/categories/${encodeURIComponent(category.key)}`, {
+        method: 'PATCH',
+        body: { fixed: !category.fixed }
+      });
+      toast(category.fixed ? '已取消固定' : '已固定，周整理只能提出调整建议');
+      await renderCategoriesView();
+    });
+  }
+
   function openCategoryDialog({ mode, category = null, parentKey = null }) {
     const dialog = $('#category-dialog');
     const form = $('#category-form');
@@ -1790,7 +2128,7 @@
     $('#category-dialog-hint').textContent =
       mode === 'edit'
         ? '修改名称或说明，不会影响已有条目。'
-        : '二级分类可以自由调整；一级分类建议保持稳定。';
+        : '固定的一级分类只能由你调整；其他一级分类 Agent 可在每周整理时自行创建、改名或归档。';
 
     const levelSelect = $('#category-level');
     const parentSelect = $('#category-parent');
@@ -1803,6 +2141,16 @@
     levelSelect.disabled = Boolean(category);
     $('#category-level-field').classList.toggle('hidden', Boolean(category));
     $('#category-parent-field').classList.toggle('hidden', levelSelect.value === '1');
+    const fixedField = $('#category-fixed-field');
+    const fixedInput = $('#category-fixed');
+    fixedInput.checked = Boolean(category?.fixed);
+    fixedInput.disabled = category?.key === 'inbox';
+    const syncFixedField = () => {
+      const isL1 = levelSelect.value === '1';
+      fixedField.classList.toggle('hidden', !isL1);
+      if (!isL1) fixedInput.checked = false;
+    };
+    syncFixedField();
     if (category) {
       $('#category-name').value = category.name || '';
       $('#category-desc').value = category.description || '';
@@ -1811,6 +2159,7 @@
 
     levelSelect.onchange = () => {
       $('#category-parent-field').classList.toggle('hidden', levelSelect.value === '1');
+      syncFixedField();
     };
 
     form.onsubmit = (event) => {
@@ -1825,7 +2174,11 @@
         if (mode === 'edit') {
           await api(`/api/categories/${encodeURIComponent(category.key)}`, {
             method: 'PATCH',
-            body: { name, description }
+            body: {
+              name,
+              description,
+              ...(category.level === 1 ? { fixed: fixedInput.checked } : {})
+            }
           });
           toast('分类已更新');
         } else {
@@ -1836,7 +2189,8 @@
               level,
               parentKey: level === 2 ? parentSelect.value : null,
               name,
-              description
+              description,
+              fixed: level === 1 && fixedInput.checked
             }
           });
           toast('分类已创建');
@@ -1941,6 +2295,7 @@
         state.limit = PAGE_SIZE;
         state.items = [];
         state.q = '';
+        state.date = '';
         const search = $('#search');
         if (search) search.value = '';
         if (view !== 'entries') {
@@ -1952,6 +2307,7 @@
         else if (view === 'weekly') renderWeeklyView();
         else if (view === 'summaries') renderSummariesView();
         else if (view === 'categories') renderCategoriesView();
+        else if (view === 'activity') renderActivityView();
       });
     }
 
@@ -1962,6 +2318,7 @@
       else if (state.view === 'weekly') renderWeeklyView();
       else if (state.view === 'summaries') renderSummariesView();
       else if (state.view === 'categories') renderCategoriesView();
+      else if (state.view === 'activity') renderActivityView();
     });
 
     const search = $('#search');
@@ -1976,6 +2333,7 @@
           state.category = '';
           state.status = '';
           state.deleted = false;
+          state.date = '';
           $('#topbar')?.classList.remove('hidden');
           updateNav();
         }
@@ -1994,6 +2352,7 @@
       state.category = '';
       state.status = '';
       state.deleted = false;
+      state.date = '';
       updateNav();
       $('#topbar')?.classList.add('hidden');
       renderWeeklyView();
@@ -2088,6 +2447,7 @@
     else if (state.view === 'weekly') renderWeeklyView();
     else if (state.view === 'summaries') renderSummariesView();
     else if (state.view === 'categories') renderCategoriesView();
+    else if (state.view === 'activity') renderActivityView();
     updateEndpoint();
   }
 

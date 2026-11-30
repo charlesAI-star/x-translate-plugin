@@ -636,6 +636,9 @@
     try {
       const u = new URL(raw, location.origin);
       if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      if (/(^|\.)video\.twimg\.com$/i.test(u.hostname)) {
+        return u.toString();
+      }
       if (!/(^|\.)pbs\.twimg\.com$/i.test(u.hostname)) return '';
       if (!/^\/(media|ext_tw_video_thumb|amplify_video_thumb)\//.test(u.pathname)) return '';
       const name = u.searchParams.get('name');
@@ -650,10 +653,38 @@
     if (!root) return [];
     const out = [];
     const seen = new Set();
+    for (const video of root.querySelectorAll('video')) {
+      if (scopeArticle && video.closest(TWEET_ARTICLE) !== scopeArticle) continue;
+      if (video.closest('.xtr-block, .xtr-chip, [data-xtr-copy]')) continue;
+      const poster = normalizeMediaUrl(video.getAttribute('poster') || '');
+      const rawSrc = video.currentSrc || video.getAttribute('src') || '';
+      const direct = /^https?:\/\//i.test(rawSrc) ? normalizeMediaUrl(rawSrc) : '';
+      if (!direct && !poster) continue;
+      if ((direct && seen.has(direct)) || (poster && seen.has(poster))) continue;
+      if (direct) seen.add(direct);
+      if (poster) seen.add(poster);
+      const player = video.closest('[data-testid="videoPlayer"]') || video;
+      const width = Number(video.videoWidth) || 0;
+      const height = Number(video.videoHeight) || 0;
+      const duration = Number(video.duration);
+      out.push({
+        type: 'video',
+        url: direct,
+        previewUrl: poster || direct,
+        posterUrl: poster,
+        alt: (player.getAttribute('aria-label') || video.getAttribute('aria-label') || '').trim(),
+        caption: '',
+        width,
+        height,
+        durationMs: Number.isFinite(duration) ? Math.round(duration * 1000) : 0
+      });
+      if (out.length >= 50) return out;
+    }
     const images = root.querySelectorAll('img[src]');
     for (const img of images) {
       if (scopeArticle && img.closest(TWEET_ARTICLE) !== scopeArticle) continue;
       if (img.closest('.xtr-block, .xtr-chip, [data-xtr-copy]')) continue;
+      if (img.closest('[data-testid="videoPlayer"]')) continue;
       const raw = img.getAttribute('src') || '';
       const url = normalizeMediaUrl(raw);
       if (!url || seen.has(url)) continue;
@@ -670,8 +701,12 @@
         type: 'image',
         url,
         previewUrl,
+        posterUrl: '',
         alt: (img.getAttribute('alt') || '').trim(),
-        caption: caption ? (caption.textContent || '').trim() : ''
+        caption: caption ? (caption.textContent || '').trim() : '',
+        width: Number(img.naturalWidth) || 0,
+        height: Number(img.naturalHeight) || 0,
+        durationMs: 0
       });
       if (out.length >= 50) break;
     }
@@ -714,6 +749,50 @@
     return 'full';
   }
 
+  function captureThread(article) {
+    if (!settings.superCopy.includeThread) return null;
+    if (!/\/status\/\d+/.test(location.pathname)) return null;
+    const author = authorFor(article);
+    const handle = String(author?.handle || '').toLowerCase();
+    if (!handle) return null;
+    const primary = document.querySelector('[data-testid="primaryColumn"]') || document;
+    const candidates = Array.from(primary.querySelectorAll(TWEET_ARTICLE))
+      .filter((node) => node.closest(TWEET_ARTICLE) === node);
+    const tweets = [];
+    const seen = new Set();
+    for (const node of candidates) {
+      const nodeAuthor = authorFor(node);
+      if (String(nodeAuthor?.handle || '').toLowerCase() !== handle) continue;
+      const textNode = mainTweetTextNode(node);
+      const text = textNode ? textForCopy(textNode) : '';
+      const url = statusUrlFor(node);
+      if (!text && !url) continue;
+      const id = captureIdFor('tweet', url, text);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      tweets.push({
+        id,
+        url,
+        author: nodeAuthor,
+        publishedAt: publishedAtFor(node, node) || null,
+        content: {
+          text,
+          language: textNode ? textNode.getAttribute('lang') || null : null
+        },
+        links: textNode ? collectLinks(textNode) : [],
+        media: settings.superCopy.includeMedia ? collectMedia(node, node) : []
+      });
+      if (tweets.length >= 50) break;
+    }
+    if (tweets.length < 2) return null;
+    return {
+      id: 'thread:' + tweets[0].id,
+      url: statusUrlFor(article) || tweets[0].url,
+      author: authorFor(article) || tweets[0].author,
+      tweets
+    };
+  }
+
   function captureTweet(article, mode) {
     const node = mainTweetTextNode(article);
     if (!node) return null;
@@ -736,7 +815,7 @@
       links: collectLinks(node),
       quoted: captureQuoted(article),
       media: settings.superCopy.includeMedia ? collectMedia(article, article) : [],
-      thread: null,
+      thread: captureThread(article),
       processingMode: normalizeSuperMode(mode),
       client: {
         name: 'x-translate-plugin',

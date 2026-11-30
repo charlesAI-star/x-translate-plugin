@@ -93,6 +93,7 @@ setMockHandler(({ task, prompt }) => {
   }
   if (task === 'govern') {
     return {
+      l1_actions: [],
       l2_actions: [
         {
           action: 'create',
@@ -687,4 +688,218 @@ test('weekly catch-up stays in the scheduled or night window', async () => {
   assert.equal(isWithinWeeklyRunWindow(new Date(2026, 10, 24, 1, 0, 0), scheduled, 2, 4), true);
   assert.equal(isWithinWeeklyRunWindow(new Date(2026, 10, 24, 9, 0, 0), scheduled, 2, 4), false);
   assert.equal(isWithinWeeklyRunWindow(new Date(2026, 10, 24, 1, 0, 0), scheduled, 2, 0), false);
+});
+
+test('fixed first-level categories can only be changed by the user', () => {
+  const fixed = store.createCategory({
+    level: 1,
+    name: '固定测试分类',
+    description: '测试固定分类',
+    createdBy: 'user',
+    fixed: true
+  });
+  assert.equal(Number(fixed.fixed), 1);
+  assert.throws(
+    () => store.renameCategory(fixed.key, 'Agent 改名', undefined, { actor: 'agent' }),
+    /固定分类只能由用户修改/
+  );
+  assert.throws(
+    () => store.archiveCategory(fixed.key, { targetKey: 'ai', actor: 'agent' }),
+    /固定分类只能由用户/
+  );
+  const renamed = store.renameCategory(fixed.key, '用户改名', undefined, { actor: 'user' });
+  assert.equal(renamed.name, '用户改名');
+
+  const flexible = store.createCategory({
+    level: 1,
+    name: '可调整测试分类',
+    description: '测试非固定分类',
+    createdBy: 'user'
+  });
+  const agentRenamed = store.renameCategory(flexible.key, 'Agent 改名成功', undefined, { actor: 'agent' });
+  assert.equal(agentRenamed.name, 'Agent 改名成功');
+  assert.throws(() => store.setCategoryFixed('inbox', false, 'user'), /必须保持固定/);
+});
+
+test('purge permanently removes a trashed entry, database rows and raw files', async () => {
+  const id = 'x:tweet:purge-1';
+  const created = await api('/ingest', {
+    method: 'POST',
+    body: capture(id, '这条内容之后会被彻底删除。', 'save')
+  });
+  assert.equal(created.status, 202);
+  await waitStatus(id, ['saved']);
+
+  const capturesRoot = path.join(process.env.KB_DATA_DIR, 'captures');
+  const filesFor = () => fs
+    .readdirSync(capturesRoot, { recursive: true })
+    .map((rel) => path.join(capturesRoot, rel))
+    .filter((file) => file.endsWith('.json') && fs.readFileSync(file, 'utf8').includes(id));
+  assert.equal(filesFor().length, 1);
+
+  const trashed = await api(`/api/entries/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: { deleted: true }
+  });
+  assert.equal(trashed.status, 200);
+
+  const purged = await api(`/api/entries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  assert.equal(purged.status, 200);
+  assert.equal(purged.data.removed.captures, 1);
+  assert.equal(filesFor().length, 0);
+
+  const missing = await api(`/api/entries/${encodeURIComponent(id)}`);
+  assert.equal(missing.status, 404);
+  const trash = await api('/api/entries?deleted=1');
+  assert.ok(!trash.data.items.some((item) => item.id === id));
+});
+
+test('an entry stores video media and a whole thread', async () => {
+  const id = 'x:tweet:thread-1';
+  const body = {
+    ...capture(id, '这是一串推文的第一条。', 'save'),
+    media: [
+      {
+        type: 'video',
+        url: 'https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/poster.jpg',
+        previewUrl: 'https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/poster.jpg',
+        posterUrl: 'https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/poster.jpg',
+        alt: '演示视频',
+        width: 1280,
+        height: 720,
+        durationMs: 12000
+      }
+    ],
+    thread: {
+      id: 'thread:test',
+      url: 'https://x.com/tester/status/1',
+      author: { name: 'Tester', handle: 'tester' },
+      tweets: [
+        {
+          id: 'x:tweet:1',
+          url: 'https://x.com/tester/status/1',
+          author: { name: 'Tester', handle: 'tester' },
+          content: { text: '第一条', language: 'zh' },
+          links: [],
+          media: []
+        },
+        {
+          id: 'x:tweet:2',
+          url: 'https://x.com/tester/status/2',
+          author: { name: 'Tester', handle: 'tester' },
+          content: { text: '第二条', language: 'zh' },
+          links: [],
+          media: []
+        }
+      ]
+    }
+  };
+  const created = await api('/ingest', { method: 'POST', body });
+  assert.equal(created.status, 202);
+  await waitStatus(id, ['saved']);
+
+  const saved = await entry(id);
+  assert.equal(saved.media.length, 1);
+  assert.equal(saved.media[0].type, 'video');
+  assert.equal(saved.media[0].durationMs, 12000);
+  assert.equal(saved.thread.tweets.length, 2);
+  assert.equal(saved.thread.tweets[1].content.text, '第二条');
+});
+
+test('activity and date filters report daily counts', async () => {
+  const activity = await api('/api/activity?days=365');
+  assert.equal(activity.status, 200);
+  assert.ok(activity.data.totals.added >= 3);
+  assert.ok(activity.data.activeDays >= 1);
+  assert.ok(activity.data.days.every((day) => typeof day.total === 'number'));
+
+  const dated = await api('/api/entries?date=2026-11-25');
+  assert.equal(dated.status, 200);
+  assert.ok(dated.data.items.some((item) => item.source?.published_at === '2026-11-25T09:00:00.000Z'));
+});
+
+test('category fixed flag can be toggled through the API', async () => {
+  const created = await api('/api/categories', {
+    method: 'POST',
+    body: { level: 1, name: 'API 固定测试', description: '测试', fixed: true }
+  });
+  assert.equal(created.status, 201);
+  assert.equal(Number(created.data.category.fixed), 1);
+
+  const updated = await api(`/api/categories/${encodeURIComponent(created.data.category.key)}`, {
+    method: 'PATCH',
+    body: { fixed: false }
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(Number(updated.data.category.fixed), 0);
+});
+
+test('weekly agent renames non-fixed L1 directly and proposes fixed L1 changes', async () => {
+  const flexible = store.createCategory({
+    level: 1,
+    name: '周报临时分类',
+    description: '可被 agent 调整',
+    createdBy: 'user'
+  });
+  const fixed = store.createCategory({
+    level: 1,
+    name: '周报固定分类',
+    description: '只能由用户调整',
+    createdBy: 'user',
+    fixed: true
+  });
+
+  setMockHandler(({ task, prompt }) => {
+    if (task === 'govern') {
+      return {
+        l1_actions: [
+          { action: 'rename', key: flexible.key, name: '周报临时分类改名', reason: '测试直接改名' },
+          { action: 'rename', key: fixed.key, name: '周报固定分类改名', reason: '测试固定分类提案' }
+        ],
+        l2_actions: [],
+        l1_proposals: []
+      };
+    }
+    if (task === 'analyze_batch') {
+      const entries = extractEntries(prompt);
+      return {
+        items: entries.map((entry) => ({
+          entry_id: entry.entry_id,
+          title: entry.title || '周分析标题',
+          summary: '周分析摘要',
+          category_l1: entry.current_l1 || 'ai',
+          category_l2: '',
+          tags: ['周分析'],
+          key_points: [],
+          content_type: 'insight',
+          language: 'zh',
+          confidence: 0.95,
+          reason: '保持分类'
+        }))
+      };
+    }
+    if (task === 'summarize') {
+      return { summary_md: '总结', themes: [], learning_order: [] };
+    }
+    if (task === 'report') return { report_md: '# 周报' };
+    return singleResult();
+  });
+
+  const weekly = await runWeeklyToCompletion();
+  assert.equal(weekly.run.status, 'completed');
+  const categories = store.listAllCategories({ statuses: ['active'] });
+  assert.equal(categories.find((category) => category.key === flexible.key).name, '周报临时分类改名');
+  assert.equal(categories.find((category) => category.key === fixed.key).name, '周报固定分类');
+
+  const proposals = store.listProposals({ status: 'pending' });
+  assert.ok(
+    proposals.some(
+      (proposal) => proposal.type === 'l1_rename' && proposal.payload.key === fixed.key
+    )
+  );
+
+  const rolled = await api(`/api/weekly/${weekly.run.id}/rollback`, { method: 'POST', body: {} });
+  assert.equal(rolled.status, 200);
+  const after = store.listAllCategories({ statuses: ['active'] });
+  assert.equal(after.find((category) => category.key === flexible.key).name, '周报临时分类');
 });

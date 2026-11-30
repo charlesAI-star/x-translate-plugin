@@ -1,0 +1,145 @@
+# 远程访问部署说明
+
+目标：手机、平板或其他电脑通过 `https://kb.dreamtohaha.fun` 把内容发到家里 Mac 上运行的 agent，同时不把 agent 直接暴露到公网。
+
+链路：
+
+```
+其他设备
+  └── HTTPS  kb.dreamtohaha.fun
+        └── VPS Caddy 127.0.0.1:8788
+              └── SSH 反向隧道（Mac 主动建立）
+                    └── Mac 127.0.0.1:8787 agent
+```
+
+本次使用的信息：
+
+- VPS：搬瓦工 `secure-idea-3`，公网 IP `65.49.209.151`，SSH 端口 `1024`，Ubuntu 22.04
+- 域名：`dreamtohaha.fun`，DNS 托管在阿里云 `dns27/dns28.hichina.com`
+- 计划子域名：`kb.dreamtohaha.fun`
+
+## 1. DNS
+
+在阿里云域名解析中新增：
+
+| 记录类型 | 主机记录 | 解析线路 | 记录值 | TTL |
+| --- | --- | --- | --- | --- |
+| A | kb | 默认 | 65.49.209.151 | 600 |
+
+验证：
+
+```bash
+dig +short kb.dreamtohaha.fun
+```
+
+## 2. 本机 agent 配置
+
+编辑本机 `/Users/programs/x-knowledge/config.json`：
+
+```json
+{
+  "host": "127.0.0.1",
+  "port": 8787,
+  "token": "用 openssl rand -hex 32 生成",
+  "security": {
+    "allowedIps": [],
+    "trustProxy": true,
+    "rateLimitPerMinute": 120
+  }
+}
+```
+
+说明：
+
+- `host` 保持 `127.0.0.1`，不要改成 `0.0.0.0`。
+- `trustProxy: true` 表示只信任来自本机回环地址的 `X-Forwarded-For`，Caddy 通过隧道访问时正好满足。
+- `allowedIps` 可填固定出口 IP 或 CIDR，例如 `["203.0.113.10/32"]`；留空表示只靠 Token。不要在不知道出口 IP 时随便填。
+- Token 必须足够长；远程请求没有 Token 会被拒绝。
+
+重启服务：
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.xknowledge.agent
+```
+
+## 3. VPS 安装 Caddy
+
+SSH 登录 VPS：
+
+```bash
+ssh -p 1024 <user>@65.49.209.151
+```
+
+安装 Caddy（Ubuntu 22.04）：
+
+```bash
+sudo apt update
+sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+  | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+  | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update
+sudo apt install -y caddy
+```
+
+把 `agent/deploy/Caddyfile.example` 的内容放到 `/etc/caddy/Caddyfile`，然后：
+
+```bash
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+sudo systemctl status caddy --no-pager
+```
+
+Caddy 会自动申请 Let's Encrypt 证书。确保 VPS 安全组/防火墙放行 80 和 443；SSH 端口 1024 只对你自己的来源 IP 开放更好。
+
+## 4. Mac 建立 SSH 反向隧道
+
+先配置免密登录（推荐 ed25519 key）：
+
+```bash
+ssh-keygen -t ed25519 -C x-knowledge-tunnel
+ssh-copy-id -p 1024 <user>@65.49.209.151
+ssh -p 1024 <user>@65.49.209.151 true
+```
+
+安装常驻隧道（launchd 会在断开后自动重连）：
+
+```bash
+cd /Users/programs/AI_Scripts/x-translate-plugin
+agent/scripts/install-tunnel-launchd.sh <user>@65.49.209.151 --port 1024
+```
+
+默认把 VPS 的 `127.0.0.1:8788` 转发到本机 `127.0.0.1:8787`。Caddy 配置里反代的就是 `127.0.0.1:8788`。
+
+检查：
+
+```bash
+ssh -p 1024 <user>@65.49.209.151 'curl -fsS http://127.0.0.1:8788/health'
+```
+
+返回 JSON 即隧道正常。
+
+## 5. 验证 HTTPS
+
+```bash
+curl -fsS https://kb.dreamtohaha.fun/health
+curl -fsS -H "Authorization: Bearer <token>" https://kb.dreamtohaha.fun/api/status
+```
+
+在插件设置中把「Agent 接收地址」填为：
+
+```
+https://kb.dreamtohaha.fun
+```
+
+Token 填同一个值。插件会调用 `POST https://kb.dreamtohaha.fun/ingest`。
+
+## 6. 安全建议
+
+1. 只开放 80/443；SSH 端口限制来源 IP，或至少使用密钥登录并关闭密码登录。
+2. Token 至少 32 字节随机值，定期轮换；插件和 Web UI 各存一份。
+3. 如果使用固定出口 IP，同时配置 Caddy `remote_ip` 和 agent `security.allowedIps` 双层限制。
+4. 不要关闭 agent 的 `rateLimitPerMinute`；远程入口建议保持 60–120。
+5. 定期查看 `/var/log/caddy/kb-access.log` 和本机 `logs/launchd.err.log`。
+6. 备份 `/Users/programs/x-knowledge/data` 和 `config.json`；Token 不要提交到 Git。

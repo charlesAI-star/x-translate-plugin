@@ -86,6 +86,28 @@ export function buildEntryMarkdown(entry) {
     if (entry.quoted.url) lines.push(`引用链接：${entry.quoted.url}`, '');
   }
 
+  if (entry.thread?.tweets?.length) {
+    lines.push('## 推文串', '');
+    const threadAuthor = [entry.thread.author?.name, entry.thread.author?.handle ? `@${entry.thread.author.handle}` : '']
+      .filter(Boolean)
+      .join(' ');
+    if (threadAuthor) lines.push(`**${threadAuthor}**`, '');
+    entry.thread.tweets.forEach((tweet, index) => {
+      const tweetAuthor = [tweet.author?.name, tweet.author?.handle ? `@${tweet.author.handle}` : '']
+        .filter(Boolean)
+        .join(' ');
+      lines.push(`### ${index + 1}${tweetAuthor ? ` · ${tweetAuthor}` : ''}`, '');
+      if (tweet.publishedAt) lines.push(`*${formatLocal(tweet.publishedAt)}*`, '');
+      if (tweet.content?.text) lines.push(quoteBlock(tweet.content.text), '');
+      for (const media of tweet.media || []) {
+        const sourceUrl = media.url || media.posterUrl || media.previewUrl;
+        if (sourceUrl) lines.push(`- ${media.type === 'video' ? '视频' : '图片'}：${media.alt || media.caption || sourceUrl} — ${sourceUrl}`);
+      }
+      if (tweet.url) lines.push(`链接：${tweet.url}`, '');
+      lines.push('');
+    });
+  }
+
   if (entry.links?.length) {
     lines.push('## 链接', '');
     for (const link of entry.links) lines.push(`- ${link.text ? `${link.text} — ` : ''}${link.url}`);
@@ -93,9 +115,17 @@ export function buildEntryMarkdown(entry) {
   }
 
   if (entry.media?.length) {
-    lines.push('## 图片', '');
+    lines.push('## 媒体', '');
     for (const media of entry.media) {
-      if (media.url) lines.push(`- ${media.alt || media.caption || '图片'} — ${media.url}`);
+      const sourceUrl = media.url || media.posterUrl || media.previewUrl;
+      if (!sourceUrl) continue;
+      const label = media.type === 'video' ? '视频' : media.type === 'gif' ? 'GIF' : '图片';
+      const seconds = media.durationMs ? `（${Math.round(media.durationMs / 1000)} 秒）` : '';
+      const note = media.type === 'video' && !media.url ? '（仅封面）' : '';
+      lines.push(`- ${label}：${media.alt || media.caption || label}${seconds}${note} — ${sourceUrl}`);
+      if (media.type === 'video' && media.posterUrl && media.posterUrl !== sourceUrl) {
+        lines.push(`  - 封面：${media.posterUrl}`);
+      }
     }
     lines.push('');
   }

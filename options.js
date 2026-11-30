@@ -38,6 +38,7 @@
     superCopyMode: $('superCopyMode'),
     superCopyIncludeQuoted: $('superCopyIncludeQuoted'),
     superCopyIncludeMedia: $('superCopyIncludeMedia'),
+    superCopyIncludeThread: $('superCopyIncludeThread'),
     testSuperCopy: $('testSuperCopy'),
     superCopyStatus: $('superCopyStatus'),
     testText: $('testText'),
@@ -120,6 +121,7 @@
     els.superCopyMode.value = next.superCopy.mode || 'full';
     els.superCopyIncludeQuoted.checked = !!next.superCopy.includeQuoted;
     els.superCopyIncludeMedia.checked = !!next.superCopy.includeMedia;
+    els.superCopyIncludeThread.checked = next.superCopy.includeThread !== false;
     const radio = document.querySelector(`input[name="provider"][value="${next.provider}"]`);
     if (radio) radio.checked = true;
     updatePanels();
@@ -158,7 +160,8 @@
         token: els.superCopyToken.value,
         mode: els.superCopyMode.value,
         includeQuoted: els.superCopyIncludeQuoted.checked,
-        includeMedia: els.superCopyIncludeMedia.checked
+        includeMedia: els.superCopyIncludeMedia.checked,
+        includeThread: els.superCopyIncludeThread.checked
       }
     });
   }

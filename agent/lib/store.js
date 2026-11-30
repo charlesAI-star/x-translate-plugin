@@ -1,5 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { getDb, tx } from './db.js';
-import { nowIso, parseJson, randomKey, truncate } from './util.js';
+import { capturesDir } from './config.js';
+import { formatDateLocal, nowIso, parseJson, randomKey, safeFileId, truncate } from './util.js';
 
 const ENTRY_FROM = `
   FROM entries e
@@ -17,7 +20,7 @@ function entrySelect(includeText) {
       e.deleted_at, e.created_at, e.updated_at,
       c.source_type, c.source_url, c.author_name, c.author_handle,
       c.published_at, c.language, c.captured_at, c.title AS capture_title,
-      c.truncated, c.links_json, c.quoted_json, c.media_json,
+      c.truncated, c.links_json, c.quoted_json, c.media_json, c.thread_json,
       ${includeText ? 'c.text,' : ''}
       c1.name AS l1_name, c2.name AS l2_name,
       (SELECT COUNT(*) FROM notes n WHERE n.entry_id = e.id) AS note_count
@@ -64,6 +67,7 @@ function rowToEntry(row, { full = false } = {}) {
     entry.links = parseJson(row.links_json, []);
     entry.quoted = parseJson(row.quoted_json, null);
     entry.media = parseJson(row.media_json, []);
+    entry.thread = parseJson(row.thread_json, null);
     entry.markdown_path = row.markdown_path || null;
   }
   return entry;
@@ -157,6 +161,12 @@ export function listEntries(options = {}) {
       OR lower(COALESCE(c.author_handle, '')) LIKE lower(?) ESCAPE '\\'
     )`);
     params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+  }
+
+  const date = toId(options.date);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    where.push("date(COALESCE(c.published_at, c.captured_at), 'localtime') = ?");
+    params.push(date);
   }
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -608,6 +618,155 @@ export function getNote(noteId) {
   return getDb().prepare('SELECT * FROM notes WHERE id = ?').get(Number(noteId)) || null;
 }
 
+function captureJsonPath(id, capturedAt) {
+  const date = formatDateLocal(capturedAt) || formatDateLocal(nowIso());
+  return path.join(capturesDir(), date, `${safeFileId(id)}.json`);
+}
+
+/**
+ * Permanently delete an entry from the recycle bin.
+ * Removes the database rows, the raw capture JSON and every exported Markdown file.
+ */
+export function purgeEntry(id, { actor = 'user' } = {}) {
+  const db = getDb();
+  const row = db.prepare(`
+    SELECT e.id, e.markdown_path, e.deleted_at, c.captured_at
+    FROM entries e JOIN captures c ON c.id = e.id
+    WHERE e.id = ?
+  `).get(String(id));
+  if (!row) return null;
+  if (!row.deleted_at) {
+    const err = new Error('条目还在知识库中，请先删除到回收站');
+    err.code = 'not_in_trash';
+    throw err;
+  }
+  const rawPath = captureJsonPath(row.id, row.captured_at);
+  const removed = {};
+  tx(() => {
+    removed.notes = Number(db.prepare('DELETE FROM notes WHERE entry_id = ?').run(String(id)).changes || 0);
+    removed.events = Number(db.prepare('DELETE FROM events WHERE entry_id = ?').run(String(id)).changes || 0);
+    db.prepare('DELETE FROM entries WHERE id = ?').run(String(id));
+    removed.captures = Number(db.prepare('DELETE FROM captures WHERE id = ?').run(String(id)).changes || 0);
+  });
+  removed.files = 0;
+  for (const file of [row.markdown_path, rawPath]) {
+    if (!file) continue;
+    try {
+      fs.rmSync(file, { force: true });
+      removed.files += 1;
+    } catch {
+      // 文件已不存在时忽略，数据库记录已经清理。
+    }
+  }
+  return { ok: true, id: String(id), actor, removed };
+}
+
+export function getActivity({ year = null, days = 365 } = {}) {
+  const db = getDb();
+  const today = new Date();
+  let start;
+  let end;
+  let scopeYear = null;
+  const parsedYear = Number(year);
+  if (Number.isInteger(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100) {
+    scopeYear = parsedYear;
+    start = `${parsedYear}-01-01`;
+    end = `${parsedYear}-12-31`;
+  } else {
+    const span = Math.min(3660, Math.max(1, Number(days) || 365));
+    const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (span - 1));
+    start = formatDateLocal(from.toISOString());
+    end = formatDateLocal(today.toISOString());
+  }
+
+  const map = new Map();
+  const ensure = (date) => {
+    if (!map.has(date)) {
+      map.set(date, { date, added: 0, notes: 0, moves: 0, weekly: 0, analyzed: 0 });
+    }
+    return map.get(date);
+  };
+  const collect = (rows, key) => {
+    for (const row of rows) {
+      if (!row.d) continue;
+      ensure(row.d)[key] = Number(row.c || 0);
+    }
+  };
+
+  collect(
+    db.prepare(`
+      SELECT date(received_at, 'localtime') AS d, COUNT(*) AS c
+      FROM captures
+      WHERE date(received_at, 'localtime') BETWEEN ? AND ?
+      GROUP BY d
+    `).all(start, end),
+    'added'
+  );
+  collect(
+    db.prepare(`
+      SELECT date(created_at, 'localtime') AS d, COUNT(*) AS c
+      FROM notes
+      WHERE date(created_at, 'localtime') BETWEEN ? AND ?
+      GROUP BY d
+    `).all(start, end),
+    'notes'
+  );
+  collect(
+    db.prepare(`
+      SELECT date(created_at, 'localtime') AS d, COUNT(*) AS c
+      FROM events
+      WHERE type = 'move' AND actor = 'user'
+        AND date(created_at, 'localtime') BETWEEN ? AND ?
+      GROUP BY d
+    `).all(start, end),
+    'moves'
+  );
+  collect(
+    db.prepare(`
+      SELECT date(finished_at, 'localtime') AS d, COUNT(*) AS c
+      FROM weekly_runs
+      WHERE status = 'completed' AND finished_at IS NOT NULL
+        AND date(finished_at, 'localtime') BETWEEN ? AND ?
+      GROUP BY d
+    `).all(start, end),
+    'weekly'
+  );
+  collect(
+    db.prepare(`
+      SELECT date(created_at, 'localtime') AS d, COUNT(*) AS c
+      FROM events
+      WHERE type = 'analyze'
+        AND date(created_at, 'localtime') BETWEEN ? AND ?
+      GROUP BY d
+    `).all(start, end),
+    'analyzed'
+  );
+
+  const list = [...map.values()]
+    .map((item) => ({ ...item, total: item.added + item.notes + item.moves + item.weekly }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const totals = list.reduce(
+    (sum, item) => {
+      sum.added += item.added;
+      sum.notes += item.notes;
+      sum.moves += item.moves;
+      sum.weekly += item.weekly;
+      sum.analyzed += item.analyzed;
+      sum.total += item.total;
+      return sum;
+    },
+    { added: 0, notes: 0, moves: 0, weekly: 0, analyzed: 0, total: 0 }
+  );
+  return {
+    start,
+    end,
+    year: scopeYear,
+    days: list.filter((item) => item.total > 0 || item.analyzed > 0),
+    totals,
+    activeDays: list.filter((item) => item.total > 0).length
+  };
+}
+
 export function buildCategoryTree(options = {}) {
   const db = getDb();
   const includeArchived = Boolean(options.includeArchived);
@@ -665,7 +824,7 @@ function duplicateCategoryName(level, parentKey, name, excludeKey = null) {
   return Boolean(row);
 }
 
-export function createCategory({ level, parentKey = null, name, description = '', createdBy = 'user', status = 'active', key = null }) {
+export function createCategory({ level, parentKey = null, name, description = '', createdBy = 'user', status = 'active', key = null, fixed = false, batchId = null }) {
   const db = getDb();
   const lvl = Number(level);
   const cleanName = String(name || '').trim();
@@ -702,8 +861,8 @@ export function createCategory({ level, parentKey = null, name, description = ''
     .get(lvl, parentKey || null);
   db.prepare(`
     INSERT INTO categories
-      (key, level, parent_key, name, description, status, created_by, sort_order, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (key, level, parent_key, name, description, status, created_by, fixed, sort_order, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     categoryKey,
     lvl,
@@ -712,15 +871,22 @@ export function createCategory({ level, parentKey = null, name, description = ''
     String(description || ''),
     status,
     createdBy,
+    fixed ? 1 : 0,
     Number(sortRow.m || 0) + 1,
     now,
     now
   );
-  recordEvent({ categoryKey, type: 'category_create', actor: createdBy, payload: { name: cleanName, level: lvl } });
+  recordEvent({
+    categoryKey,
+    type: 'category_create',
+    actor: createdBy,
+    payload: { name: cleanName, level: lvl, fixed: Boolean(fixed) },
+    batchId
+  });
   return getCategory(categoryKey);
 }
 
-export function renameCategory(key, name, description) {
+export function renameCategory(key, name, description, { actor = 'user', batchId = null } = {}) {
   const db = getDb();
   const category = getCategory(key);
   if (!category || category.status === 'archived') {
@@ -734,6 +900,11 @@ export function renameCategory(key, name, description) {
     err.code = 'bad_category';
     throw err;
   }
+  if (actor === 'agent' && category.fixed) {
+    const err = new Error('固定分类只能由用户修改');
+    err.code = 'fixed_category';
+    throw err;
+  }
   if (duplicateCategoryName(category.level, category.parent_key, cleanName, key)) {
     const err = new Error('同级下已有同名分类');
     err.code = 'duplicate_category';
@@ -741,7 +912,37 @@ export function renameCategory(key, name, description) {
   }
   db.prepare('UPDATE categories SET name = ?, description = ?, updated_at = ? WHERE key = ?')
     .run(cleanName, description !== undefined ? String(description) : category.description, nowIso(), String(key));
-  recordEvent({ categoryKey: key, type: 'category_rename', actor: 'user', payload: { from: category.name, to: cleanName } });
+  recordEvent({
+    categoryKey: key,
+    type: 'category_rename',
+    actor,
+    payload: { from: category.name, to: cleanName, level: category.level },
+    batchId
+  });
+  return getCategory(key);
+}
+
+export function setCategoryFixed(key, fixed, actor = 'user') {
+  const category = getCategory(key);
+  if (!category) {
+    const err = new Error('分类不存在');
+    err.code = 'bad_category';
+    throw err;
+  }
+  if (category.key === 'inbox' && !fixed) {
+    const err = new Error('「待归类」必须保持固定');
+    err.code = 'fixed_category';
+    throw err;
+  }
+  const next = fixed ? 1 : 0;
+  getDb().prepare('UPDATE categories SET fixed = ?, updated_at = ? WHERE key = ?')
+    .run(next, nowIso(), String(key));
+  recordEvent({
+    categoryKey: key,
+    type: 'category_fixed',
+    actor,
+    payload: { fixed: Boolean(next), name: category.name, level: category.level }
+  });
   return getCategory(key);
 }
 
@@ -755,6 +956,16 @@ export function archiveCategory(key, { targetKey = null, actor = 'agent', batchI
   if (!category || category.status === 'archived') {
     const err = new Error('分类不存在或已归档');
     err.code = 'bad_category';
+    throw err;
+  }
+  if (category.key === 'inbox') {
+    const err = new Error('「待归类」是兜底分类，不能归档');
+    err.code = 'fixed_category';
+    throw err;
+  }
+  if (actor === 'agent' && category.fixed) {
+    const err = new Error('固定分类只能由用户归档');
+    err.code = 'fixed_category';
     throw err;
   }
   const now = nowIso();
@@ -789,6 +1000,9 @@ export function archiveCategory(key, { targetKey = null, actor = 'agent', batchI
   const moves = category.level === 2
     ? db.prepare('SELECT id FROM entries WHERE category_l2 = ? AND deleted_at IS NULL').all(String(key))
     : db.prepare('SELECT id FROM entries WHERE category_l1 = ? AND deleted_at IS NULL').all(String(key));
+  const childKeys = category.level === 1
+    ? db.prepare("SELECT key FROM categories WHERE parent_key = ? AND status = 'active'").all(String(key)).map((row) => row.key)
+    : [];
   const manualOverrides = [];
 
   tx(() => {
@@ -843,7 +1057,7 @@ export function archiveCategory(key, { targetKey = null, actor = 'agent', batchI
       categoryKey: key,
       type: 'category_archive',
       actor,
-      payload: { name: category.name, target, moved: moves.length },
+      payload: { name: category.name, level: category.level, target, moved: moves.length, children: childKeys },
       batchId
     });
   });
@@ -943,7 +1157,7 @@ export function getAllEntriesForWeekly() {
       e.tags_json, e.analysis_json, e.category_source, e.status, e.processing_mode,
       c.source_type, c.source_url, c.author_name, c.author_handle,
       c.published_at, c.captured_at, c.language, c.title AS capture_title,
-      c.text, c.truncated, c.links_json, c.quoted_json, c.media_json
+      c.text, c.truncated, c.links_json, c.quoted_json, c.media_json, c.thread_json
     FROM entries e JOIN captures c ON c.id = e.id
     WHERE e.deleted_at IS NULL
     ORDER BY COALESCE(c.published_at, c.captured_at) DESC
@@ -953,7 +1167,8 @@ export function getAllEntriesForWeekly() {
     analysis: parseJson(row.analysis_json, {}),
     links: parseJson(row.links_json, []),
     quoted: parseJson(row.quoted_json, null),
-    media: parseJson(row.media_json, [])
+    media: parseJson(row.media_json, []),
+    thread: parseJson(row.thread_json, null)
   }));
 }
 

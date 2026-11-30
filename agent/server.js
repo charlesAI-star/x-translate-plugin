@@ -47,7 +47,7 @@ function securityHeaders(res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "default-src 'self'; img-src 'self' https: data:; media-src 'self' https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
   );
 }
 
@@ -71,6 +71,83 @@ function authorized(req) {
   const token = String(loadConfig().token || '');
   if (!token) return true;
   return String(req.headers.authorization || '') === `Bearer ${token}`;
+}
+
+function normalizeIp(value) {
+  let ip = String(value || '').trim();
+  if (!ip) return '';
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  const zone = ip.indexOf('%');
+  if (zone >= 0) ip = ip.slice(0, zone);
+  return ip.replace(/^\[|\]$/g, '');
+}
+
+function isLoopbackAddress(ip) {
+  return ip === '::1' || ip === 'localhost' || /^127\./.test(ip);
+}
+
+function ipv4ToInt(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return (((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]) >>> 0;
+}
+
+function ipMatches(ip, rule) {
+  const clean = normalizeIp(rule);
+  if (!clean) return false;
+  if (clean === ip) return true;
+  if (clean.includes('/') && ip.includes('.')) {
+    const [base, bitsRaw] = clean.split('/');
+    const bits = Number(bitsRaw);
+    if (!Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+    const target = ipv4ToInt(ip);
+    const network = ipv4ToInt(base);
+    if (target === null || network === null) return false;
+    const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+    return ((target & mask) >>> 0) === ((network & mask) >>> 0);
+  }
+  return false;
+}
+
+function clientIp(req) {
+  const config = loadConfig();
+  const socketIp = normalizeIp(req.socket.remoteAddress);
+  if (config.security.trustProxy && isLoopbackAddress(socketIp)) {
+    const forwarded = normalizeIp(String(req.headers['x-forwarded-for'] || '').split(',')[0]);
+    if (forwarded) return forwarded;
+  }
+  return socketIp;
+}
+
+function assertIpAllowed(ip) {
+  const allowed = loadConfig().security.allowedIps;
+  if (!Array.isArray(allowed) || !allowed.length) return;
+  if (!allowed.some((rule) => ipMatches(ip, rule))) {
+    throw new HttpError(403, 'ip_forbidden', '来源 IP 不在允许列表中');
+  }
+}
+
+const rateBuckets = new Map();
+function assertRateLimit(ip) {
+  const config = loadConfig();
+  if (isLoopbackAddress(ip) && !config.security.trustProxy) return;
+  const limit = Number(config.security.rateLimitPerMinute) || 0;
+  if (limit <= 0) return;
+  const now = Date.now();
+  let bucket = rateBuckets.get(ip);
+  if (!bucket || now - bucket.start >= 60_000) {
+    bucket = { start: now, count: 0 };
+    rateBuckets.set(ip, bucket);
+  }
+  bucket.count += 1;
+  if (rateBuckets.size > 5000) {
+    for (const [key, value] of rateBuckets) {
+      if (now - value.start >= 120_000) rateBuckets.delete(key);
+    }
+  }
+  if (bucket.count > limit) {
+    throw new HttpError(429, 'rate_limited', '请求过于频繁，请稍后再试');
+  }
 }
 
 function requireJsonRequest(req) {
@@ -230,10 +307,31 @@ async function handleListEntries(req, res, url) {
     category: query.category,
     status: query.status,
     deleted: query.deleted === '1' || query.deleted === 'true',
+    date: query.date,
     sort: query.sort,
     limit: query.limit,
     offset: query.offset
   });
+  sendOk(res, result);
+}
+
+async function handleActivity(req, res, url) {
+  const query = parseQuery(url);
+  sendOk(res, store.getActivity({ year: query.year || null, days: query.days || 365 }));
+}
+
+async function handleDeleteEntry(req, res, id, url) {
+  const force = ['1', 'true'].includes(parseQuery(url).force);
+  const entry = store.getEntry(id);
+  if (!entry) throw new HttpError(404, 'not_found', '条目不存在');
+  if (!entry.deleted_at) {
+    if (!force) throw new HttpError(409, 'not_in_trash', '条目还在知识库中，请先删除到回收站');
+    cancelEntry(id);
+    store.softDeleteEntry(id, 'user');
+  }
+  cancelEntry(id);
+  const result = store.purgeEntry(id, { actor: 'user' });
+  if (!result) throw new HttpError(404, 'not_found', '条目不存在');
   sendOk(res, result);
 }
 
@@ -356,7 +454,8 @@ async function handleCategories(req, res, method) {
         parentKey: body.parentKey,
         name: body.name,
         description: body.description || '',
-        createdBy: 'user'
+        createdBy: 'user',
+        fixed: body.fixed === true
       });
       sendOk(res, { category, tree: store.buildCategoryTree() }, 201);
     } catch (err) {
@@ -371,11 +470,19 @@ async function handleCategory(req, res, key, method) {
   if (method === 'PATCH') {
     const body = await readJson(req);
     try {
-      const category = store.renameCategory(key, body.name, body.description);
+      let category = null;
+      if (body.name !== undefined || body.description !== undefined) {
+        category = store.renameCategory(key, body.name, body.description);
+      }
+      if (body.fixed !== undefined) {
+        category = store.setCategoryFixed(key, body.fixed === true, 'user');
+      }
+      if (!category) throw new HttpError(400, 'bad_request', '没有可执行的修改');
       syncAllActiveEntries();
       sendOk(res, { category, tree: store.buildCategoryTree() });
     } catch (err) {
-      throw new HttpError(400, err.code || 'bad_category', err.message);
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(err.code === 'not_found' ? 404 : 400, err.code || 'bad_category', err.message);
     }
     return;
   }
@@ -510,6 +617,7 @@ async function route(req, res) {
   }
 
   if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res);
+  if (method === 'GET' && pathname === '/api/activity') return handleActivity(req, res, url);
   if (method === 'GET' && pathname === '/api/entries') return handleListEntries(req, res, url);
   if (method === 'GET' && pathname === '/api/categories') return handleCategories(req, res, method);
   if (method === 'POST' && pathname === '/api/categories') return handleCategories(req, res, method);
@@ -529,6 +637,7 @@ async function route(req, res) {
   if (match) {
     if (method === 'GET') return handleGetEntry(req, res, entryIdFromPath(match[1]));
     if (method === 'PATCH') return handlePatchEntry(req, res, entryIdFromPath(match[1]));
+    if (method === 'DELETE') return handleDeleteEntry(req, res, entryIdFromPath(match[1]), url);
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');
   }
   match = pathname.match(/^\/api\/notes\/(\d+)$/);
@@ -561,12 +670,16 @@ async function handler(req, res) {
   try {
     const url = new URL(req.url, 'http://localhost');
     pathname = url.pathname;
+    const ip = clientIp(req);
+    assertIpAllowed(ip);
+    if (pathname.startsWith('/api/') || pathname === '/ingest') assertRateLimit(ip);
     await route(req, res);
   } catch (err) {
     const invalidUrl = err && err.code === 'ERR_INVALID_URL';
     const status = err instanceof HttpError ? err.status : invalidUrl ? 400 : 500;
     const code = err instanceof HttpError ? err.code : invalidUrl ? 'invalid_url' : 'internal_error';
     const message = err instanceof HttpError ? err.message : invalidUrl ? '请求地址无效' : '服务内部错误';
+    if (status === 429) res.setHeader('Retry-After', '60');
     if (!res.headersSent) sendError(res, status, code, message);
     if (status === 413) {
       try {

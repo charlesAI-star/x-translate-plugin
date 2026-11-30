@@ -98,8 +98,8 @@
 | `content.truncated` | boolean | 否 | 扩展是否截断过正文 |
 | `links` | array | 是 | 正文中的外链，已去重；可能为空数组 |
 | `quoted` | object/null | 否 | 引用推文；没有则为 `null` |
-| `media` | array | 是 | 图片等媒体；可能为空数组 |
-| `thread` | object/null | 否 | 预留：整串 thread；当前扩展发送 `null` |
+| `media` | array | 是 | 图片、视频封面等媒体；可能为空数组 |
+| `thread` | object/null | 否 | 同一作者的整串推文；只发送 2 条及以上，否则为 `null` |
 | `processingMode` | string | 否 | 本次超级复制的处理方式：`save` / `classify` / `full`；缺失时由接收端决定 |
 | `client.name` | string | 是 | 固定 `x-translate-plugin` |
 | `client.version` | string | 是 | 扩展版本 |
@@ -121,13 +121,34 @@
   "type": "image",
   "url": "https://pbs.twimg.com/media/example?format=jpg&name=large",
   "previewUrl": "https://pbs.twimg.com/media/example?format=jpg&name=small",
+  "posterUrl": "",
   "alt": "图片描述",
-  "caption": "图片下方的说明文字"
+  "caption": "图片下方的说明文字",
+  "width": 1200,
+  "height": 800,
+  "durationMs": 0
 }
 ```
 
-- 当前版本发送 `type: "image"`；`alt` / `caption` 可能为空字符串。
-- 视频/GIF 暂不保证提供，接收端应忽略不认识的 `type`。
+视频元素示例：
+
+```json
+{
+  "type": "video",
+  "url": "https://video.twimg.com/.../video.mp4",
+  "previewUrl": "https://pbs.twimg.com/ext_tw_video_thumb/.../pu/img/poster.jpg",
+  "posterUrl": "https://pbs.twimg.com/ext_tw_video_thumb/.../pu/img/poster.jpg",
+  "alt": "视频说明",
+  "caption": "",
+  "width": 1280,
+  "height": 720,
+  "durationMs": 12000
+}
+```
+
+- `type` 可能是 `image`、`video` 或 `gif`。
+- 浏览器中的视频源有时是 `blob:` 地址，此时 `url` 会退回为封面图地址，`posterUrl` 始终是可用于展示的 https 封面。
+- 接收端应忽略不认识的 `type`，并且不要因为媒体 URL 抓取失败而拒绝整条内容。
 
 `quoted` 元素：
 
@@ -146,23 +167,30 @@
 - 只展开一层引用，不会递归嵌套。
 - 文章暂不发送 `quoted`（`null`）。
 
-`thread` 预留结构（当前为 `null`，接收端可以先忽略）：
+`thread` 元素（在推文详情页、同一作者至少 2 条时发送；最多 50 条）：
 
 ```json
 {
-  "id": "x:thread:1234567890",
-  "rootUrl": "https://x.com/alice/status/1234567890",
-  "items": [
+  "id": "thread:x:tweet:1234567890",
+  "url": "https://x.com/alice/status/1234567890",
+  "author": { "name": "Alice", "handle": "alice" },
+  "tweets": [
     {
       "id": "x:tweet:1234567890",
       "url": "https://x.com/alice/status/1234567890",
       "author": { "name": "Alice", "handle": "alice" },
-      "text": "第一条",
+      "publishedAt": "2026-11-25T09:00:00.000Z",
+      "content": { "text": "第一条", "language": "zh" },
+      "links": [],
       "media": []
     }
   ]
 }
 ```
+
+- 只在 `x.com/<user>/status/<id>` 详情页采集，并按 DOM 顺序取同一作者的推文。
+- 每条推文结构与本协议主内容一致（`content` / `links` / `media`）。
+- 插件在后台会截断到最多 50 条、每条最多 20000 字符；接收端还会再做一次校验。
 
 ### 2.3 文章示例
 
@@ -437,5 +465,5 @@ curl -i -s -X POST http://127.0.0.1:8787/ingest \
 - 当前协议：`xtr.capture/1`。
 - 新增字段属于向后兼容；接收端应忽略未知字段。
 - 破坏性变更会使用新的 `schema` 值。
-- 扩展当前阶段发送：推文/文章正文、永久链接、作者、发布时间、正文外链、引用推文、图片。
-- 整串 thread 已预留 `thread` 字段，后续版本填充；接收端现在可以忽略。
+- 扩展当前阶段发送：推文/文章正文、永久链接、作者、发布时间、正文外链、引用推文、图片、视频封面和整串推文（`thread`）。
+- `thread` 为 `null` 表示当前内容不是多推文串，或用户关闭了「包含整串推文」。

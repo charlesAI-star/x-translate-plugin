@@ -239,13 +239,86 @@ function buildSamples(entries, maps) {
   };
 }
 
+function proposalKey(type, payload) {
+  if (type === 'l1_create') return `create:${String(payload?.name || '').trim().toLowerCase()}`;
+  if (type === 'l1_rename') return `rename:${payload?.key || ''}`;
+  if (type === 'l1_archive') return `archive:${payload?.key || ''}`;
+  return '';
+}
+
 function pendingProposalExists(pending, type, payload) {
-  return pending.some((proposal) => {
-    if (proposal.type !== type) return false;
-    if (type === 'l1_create') return proposal.payload?.name === payload.name;
-    if (type === 'l1_archive') return proposal.payload?.key === payload.key;
-    return false;
-  });
+  const key = proposalKey(type, payload);
+  return pending.some((proposal) => proposal.type === type && proposalKey(type, proposal.payload) === key);
+}
+
+function activeL1Categories() {
+  return store.listAllCategories({ statuses: ['active'] }).filter((category) => category.level === 1);
+}
+
+function queueL1Proposal({ run, pending, proposals, errors, type, payload }) {
+  try {
+    const active = activeL1Categories();
+    let next = payload;
+    if (type === 'l1_create') {
+      const name = String(payload.name || '').trim();
+      if (!name) throw new Error('一级分类名称不能为空');
+      if (active.some((l1) => l1.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error('一级分类已存在');
+      }
+      next = { action: 'create', name, description: payload.description || '', reason: payload.reason };
+    } else if (type === 'l1_rename') {
+      const category = store.getCategory(payload.key);
+      if (!category || category.level !== 1 || category.status !== 'active') {
+        throw new Error('要改名的一级分类不存在');
+      }
+      const name = String(payload.name || '').trim();
+      if (!name) throw new Error('一级分类名称不能为空');
+      if (active.some((l1) => l1.key !== category.key && l1.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error('一级分类已存在');
+      }
+      next = {
+        action: 'rename',
+        key: category.key,
+        name,
+        current_name: category.name,
+        description: payload.description || category.description || '',
+        reason: payload.reason
+      };
+    } else if (type === 'l1_archive') {
+      const category = store.getCategory(payload.key);
+      const target = store.getCategory(payload.target_key);
+      if (!category || category.level !== 1 || category.status !== 'active') {
+        throw new Error('要归档的一级分类不存在');
+      }
+      if (category.key === 'inbox') throw new Error('「待归类」不能归档');
+      if (!target || target.level !== 1 || target.status !== 'active' || target.key === category.key) {
+        throw new Error('归档目标必须是另一个启用的一级分类');
+      }
+      next = {
+        action: 'archive',
+        key: category.key,
+        name: category.name,
+        target_key: target.key,
+        target_name: target.name,
+        reason: payload.reason
+      };
+    } else {
+      throw new Error('未知的一级分类提案类型');
+    }
+    if (pendingProposalExists(pending, type, next)) return null;
+    const proposal = store.createProposal({
+      id: randomKey('prop'),
+      runId: run.id,
+      type,
+      payload: next
+    });
+    proposals.push(proposal);
+    pending.push(proposal);
+    return proposal;
+  } catch (err) {
+    errors.push({ action: 'l1_proposal', message: err.message });
+    return null;
+  }
 }
 
 async function governPhase(state, run) {
@@ -272,7 +345,8 @@ async function governPhase(state, run) {
         tree,
         stats,
         samples,
-        maxL2Actions: config.weekly.maxL2Actions
+        maxL2Actions: config.weekly.maxL2Actions,
+        maxL1Actions: config.weekly.maxL1Actions
       }),
       schema: GOVERN_SCHEMA,
       system: SYSTEM_PROMPT
@@ -281,7 +355,41 @@ async function governPhase(state, run) {
   );
 
   const applied = [];
+  const l1Applied = [];
   const errors = [];
+  const proposals = [];
+  const pending = store.listProposals({ status: 'pending' });
+  const l1Actions = Array.isArray(result.l1_actions) ? result.l1_actions : [];
+  const maxL1 = config.weekly.maxL1Actions;
+  let l1Count = 0;
+
+  for (const action of l1Actions.filter((item) => item.action === 'create')) {
+    if (l1Count >= maxL1) {
+      errors.push({ action: 'l1_limit', message: `一级分类调整已达到本周上限 ${maxL1}` });
+      break;
+    }
+    try {
+      const name = String(action.name || '').trim();
+      if (!name) throw new Error('一级分类名称不能为空');
+      const category = store.createCategory({
+        level: 1,
+        name,
+        description: action.description || '',
+        createdBy: 'agent',
+        batchId: run.id
+      });
+      l1Applied.push({
+        action: 'create',
+        key: category.key,
+        name: category.name,
+        reason: action.reason
+      });
+      l1Count += 1;
+    } catch (err) {
+      errors.push({ action: 'l1_create', message: err.message });
+    }
+  }
+
   const order = { create: 0, rename: 1, merge: 2, archive: 3 };
   const actions = [...(result.l2_actions || [])].sort(
     (a, b) => (order[a.action] ?? 9) - (order[b.action] ?? 9)
@@ -300,7 +408,8 @@ async function governPhase(state, run) {
           parentKey: action.parent_key,
           name: action.name,
           description: action.description || '',
-          createdBy: 'agent'
+          createdBy: 'agent',
+          batchId: run.id
         });
         applied.push({
           action: 'create',
@@ -371,7 +480,73 @@ async function governPhase(state, run) {
       errors.push({ action: action.action, key: action.key || null, message: err.message });
     }
   }
-  if (applied.length) {
+  for (const action of l1Actions.filter((item) => item.action === 'rename' || item.action === 'archive')) {
+    try {
+      const category = store.getCategory(action.key);
+      if (!category || category.level !== 1 || category.status !== 'active') {
+        throw new Error('一级分类不存在');
+      }
+      if (action.action === 'rename') {
+        if (category.fixed) {
+          queueL1Proposal({ run, pending, proposals, errors, type: 'l1_rename', payload: action });
+          continue;
+        }
+        if (l1Count >= maxL1) {
+          errors.push({ action: 'l1_limit', message: `一级分类调整已达到本周上限 ${maxL1}` });
+          break;
+        }
+        const updated = store.renameCategory(category.key, action.name, action.description, {
+          actor: 'agent',
+          batchId: run.id
+        });
+        l1Applied.push({
+          action: 'rename',
+          key: category.key,
+          from: category.name,
+          to: updated.name,
+          reason: action.reason
+        });
+        l1Count += 1;
+      } else {
+        if (category.key === 'inbox') throw new Error('「待归类」不能归档');
+        if (category.fixed) {
+          queueL1Proposal({ run, pending, proposals, errors, type: 'l1_archive', payload: action });
+          continue;
+        }
+        if (l1Count >= maxL1) {
+          errors.push({ action: 'l1_limit', message: `一级分类调整已达到本周上限 ${maxL1}` });
+          break;
+        }
+        const target = store.getCategory(action.target_key);
+        if (!target || target.level !== 1 || target.status !== 'active' || target.key === category.key) {
+          throw new Error('归档目标必须是另一个启用的一级分类');
+        }
+        const resultArchive = store.archiveCategory(category.key, {
+          targetKey: target.key,
+          actor: 'agent',
+          batchId: run.id
+        });
+        l1Applied.push({
+          action: 'archive',
+          key: category.key,
+          name: category.name,
+          target_key: target.key,
+          target_name: target.name,
+          moved: resultArchive.moved,
+          manual_overrides: resultArchive.manual_overrides || [],
+          reason: action.reason
+        });
+        l1Count += 1;
+      }
+    } catch (err) {
+      errors.push({
+        action: `l1_${action.action}`,
+        key: action.key || null,
+        message: err.message
+      });
+    }
+  }
+  if (applied.length || l1Applied.length) {
     try {
       syncAllActiveEntries();
     } catch (err) {
@@ -379,71 +554,23 @@ async function governPhase(state, run) {
     }
   }
 
-  const proposals = [];
-  const pending = store.listProposals({ status: 'pending' });
-  const activeL1s = tree;
+  const typeMap = { create: 'l1_create', rename: 'l1_rename', archive: 'l1_archive' };
   for (const proposal of result.l1_proposals || []) {
-    try {
-      if (proposal.action === 'create') {
-        const name = String(proposal.name || '').trim();
-        if (!name) throw new Error('一级分类名称不能为空');
-        if (activeL1s.some((l1) => l1.name.toLowerCase() === name.toLowerCase())) {
-          throw new Error('一级分类已存在');
-        }
-        const payload = {
-          action: 'create',
-          name,
-          description: proposal.description || '',
-          reason: proposal.reason
-        };
-        if (pendingProposalExists(pending, 'l1_create', payload)) continue;
-        proposals.push(
-          store.createProposal({
-            id: randomKey('prop'),
-            runId: run.id,
-            type: 'l1_create',
-            payload
-          })
-        );
-      } else if (proposal.action === 'archive') {
-        const key = String(proposal.key || '').trim();
-        const target = String(proposal.target_key || '').trim();
-        const category = store.getCategory(key);
-        const targetCategory = store.getCategory(target);
-        if (!category || category.level !== 1 || category.status !== 'active') {
-          throw new Error('要归档的一级分类不存在');
-        }
-        if (!targetCategory || targetCategory.level !== 1 || targetCategory.status !== 'active' || target === key) {
-          throw new Error('归档目标必须是另一个启用的一级分类');
-        }
-        const payload = {
-          action: 'archive',
-          key,
-          name: category.name,
-          target_key: target,
-          target_name: targetCategory.name,
-          reason: proposal.reason
-        };
-        if (pendingProposalExists(pending, 'l1_archive', payload)) continue;
-        proposals.push(
-          store.createProposal({
-            id: randomKey('prop'),
-            runId: run.id,
-            type: 'l1_archive',
-            payload
-          })
-        );
-      }
-    } catch (err) {
-      errors.push({ action: 'l1_proposal', message: err.message });
+    const type = typeMap[proposal.action];
+    if (!type) {
+      errors.push({ action: 'l1_proposal', message: `未知的一级分类提案：${proposal.action}` });
+      continue;
     }
+    queueL1Proposal({ run, pending, proposals, errors, type, payload: proposal });
   }
 
   return {
     actions: applied,
+    l1_actions: l1Applied,
     proposals,
     errors,
     raw: {
+      l1_actions: result.l1_actions || [],
       l2_actions: result.l2_actions || [],
       l1_proposals: result.l1_proposals || []
     }
@@ -747,9 +874,10 @@ function fallbackReport(state, run, proposals, summaries) {
   const scan = state.scan || {};
   const analyze = state.analyze || {};
   const changes = analyze.category_changes || [];
-  const governManual = (state.govern?.actions || []).flatMap(
-    (action) => action.manual_overrides || []
-  );
+  const governManual = [
+    ...(state.govern?.actions || []),
+    ...(state.govern?.l1_actions || [])
+  ].flatMap((action) => action.manual_overrides || []);
   const manualChanges = [
     ...changes.filter((change) => change.manual_override),
     ...governManual
@@ -761,7 +889,7 @@ function fallbackReport(state, run, proposals, summaries) {
     '',
     `- 知识库共 ${scan.total || 0} 条，本周新增 ${scan.newCount || 0} 条。`,
     `- 本周全量重新分析 ${analyze.analyzed || 0} 条，调整分类 ${changes.length} 条。`,
-    `- 二级分类调整 ${state.govern?.actions?.length || 0} 项，待确认一级分类调整 ${proposals.length} 项。`,
+    `- 二级分类调整 ${state.govern?.actions?.length || 0} 项，一级分类调整 ${state.govern?.l1_actions?.length || 0} 项，待确认一级分类调整 ${proposals.length} 项。`,
     ''
   ];
   lines.push('## 分类分析', '');
@@ -838,14 +966,16 @@ async function reportPhase(state, run) {
       category: l1Name(maps, entry.category_l1)
     }));
   const analyze = state.analyze || {};
-  const governManualOverrides = (state.govern?.actions || []).flatMap(
-    (action) => action.manual_overrides || []
-  );
+  const governManualOverrides = [
+    ...(state.govern?.actions || []),
+    ...(state.govern?.l1_actions || [])
+  ].flatMap((action) => action.manual_overrides || []);
   const manualOverrides = [
     ...(analyze.category_changes || []).filter((change) => change.manual_override),
     ...governManualOverrides
   ];
   const changes = {
+    l1_actions: state.govern?.l1_actions || [],
     l2_actions: state.govern?.actions || [],
     analyzed: analyze.analyzed || 0,
     category_changes: analyze.category_changes || [],
@@ -1106,6 +1236,14 @@ export function approveProposal(id) {
       store.resolveProposal(proposal.id, 'approved');
       return { ok: true, proposal: store.getProposal(proposal.id), category };
     }
+    if (proposal.type === 'l1_rename') {
+      store.renameCategory(proposal.payload.key, proposal.payload.name, proposal.payload.description, {
+        actor: 'user'
+      });
+      syncAllActiveEntries();
+      store.resolveProposal(proposal.id, 'approved');
+      return { ok: true, proposal: store.getProposal(proposal.id) };
+    }
     if (proposal.type === 'l1_archive') {
       store.archiveCategory(proposal.payload.key, {
         targetKey: proposal.payload.target_key,
@@ -1137,10 +1275,46 @@ export function rollbackWeeklyRun(id) {
   if (run.status === 'running') {
     return { ok: false, error: { code: 'running', message: '任务仍在运行，不能回滚' } };
   }
-  const events = store
-    .listEventsByBatch(run.id)
-    .filter((event) => event.type === 'move' && event.actor === 'agent' && event.payload?.from && event.payload?.to);
+  const allEvents = store.listEventsByBatch(run.id);
   const db = getDb();
+  const now = nowIso();
+  let categoriesRestored = 0;
+
+  // 先恢复本次任务归档/改名的分类，再把条目移回原分类。
+  const categoryEvents = allEvents.filter(
+    (event) =>
+      event.actor === 'agent' &&
+      ['category_archive', 'category_rename', 'category_create'].includes(event.type)
+  );
+  for (const event of [...categoryEvents].reverse()) {
+    if (event.type === 'category_archive' && event.category_key) {
+      const category = store.getCategory(event.category_key);
+      if (category && category.status === 'archived') {
+        db.prepare("UPDATE categories SET status = 'active', updated_at = ? WHERE key = ?")
+          .run(now, String(event.category_key));
+        categoriesRestored += 1;
+      }
+      for (const childKey of event.payload?.children || []) {
+        const child = store.getCategory(childKey);
+        if (child && child.status === 'archived') {
+          db.prepare("UPDATE categories SET status = 'active', updated_at = ? WHERE key = ?")
+            .run(now, String(childKey));
+          categoriesRestored += 1;
+        }
+      }
+    } else if (event.type === 'category_rename' && event.category_key) {
+      const category = store.getCategory(event.category_key);
+      if (category && event.payload?.from && category.name === event.payload.to) {
+        db.prepare('UPDATE categories SET name = ?, updated_at = ? WHERE key = ?')
+          .run(String(event.payload.from), now, String(event.category_key));
+        categoriesRestored += 1;
+      }
+    }
+  }
+
+  const events = allEvents.filter(
+    (event) => event.type === 'move' && event.actor === 'agent' && event.payload?.from && event.payload?.to
+  );
   let restored = 0;
   let skipped = 0;
   for (const event of [...events].reverse()) {
@@ -1162,7 +1336,7 @@ export function rollbackWeeklyRun(id) {
       targetL2Category && targetL2Category.status === 'active' && targetL2Category.parent_key === targetL1
         ? from.l2
         : null;
-    const now = nowIso();
+    const updateNow = nowIso();
     db.prepare(`
       UPDATE entries SET category_l1 = ?, category_l2 = ?, category_source = ?,
         category_updated_at = ?, updated_at = ?
@@ -1171,8 +1345,8 @@ export function rollbackWeeklyRun(id) {
       targetL1,
       targetL2,
       event.payload.manual_override ? 'manual' : 'auto',
-      now,
-      now,
+      updateNow,
+      updateNow,
       entry.id
     );
     store.recordEvent({
@@ -1184,8 +1358,25 @@ export function rollbackWeeklyRun(id) {
     });
     restored += 1;
   }
-  if (restored) syncAllActiveEntries();
-  return { ok: true, restored, skipped };
+
+  // 本次新建、且回滚后已经变空的分类，一并归档，避免留下空壳。
+  for (const event of [...categoryEvents].reverse()) {
+    if (event.type !== 'category_create' || !event.category_key) continue;
+    const category = store.getCategory(event.category_key);
+    if (!category || category.status !== 'active') continue;
+    const count = db.prepare(`
+      SELECT COUNT(*) AS c FROM entries
+      WHERE deleted_at IS NULL AND (category_l1 = ? OR category_l2 = ?)
+    `).get(String(event.category_key), String(event.category_key)).c;
+    if (Number(count) === 0) {
+      db.prepare("UPDATE categories SET status = 'archived', updated_at = ? WHERE key = ?")
+        .run(nowIso(), String(event.category_key));
+      categoriesRestored += 1;
+    }
+  }
+
+  if (restored || categoriesRestored) syncAllActiveEntries();
+  return { ok: true, restored, skipped, categories_restored: categoriesRestored };
 }
 
 export function isWithinWeeklyRunWindow(now, scheduled, hour, catchUpHours) {

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS captures (
   links_json TEXT NOT NULL DEFAULT '[]',
   quoted_json TEXT,
   media_json TEXT NOT NULL DEFAULT '[]',
+  thread_json TEXT,
   raw_json TEXT NOT NULL,
   received_at TEXT NOT NULL
 );
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS categories (
   description TEXT,
   status TEXT NOT NULL DEFAULT 'active',
   created_by TEXT NOT NULL DEFAULT 'system',
+  fixed INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -143,6 +145,8 @@ export function getDb() {
   db.exec(`PRAGMA busy_timeout = 5000;`);
   db.exec(SCHEMA_SQL);
   ensureColumn(db, 'entries', 'processing_mode', "TEXT NOT NULL DEFAULT 'full'");
+  ensureColumn(db, 'categories', 'fixed', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'captures', 'thread_json', 'TEXT');
   seedCategories(config);
   setMetaIfMissing('schema_version', '1');
   return db;
@@ -185,15 +189,28 @@ export function seedCategories(config = loadConfig()) {
   const database = getDb();
   const insert = database.prepare(`
     INSERT OR IGNORE INTO categories
-      (key, level, parent_key, name, description, status, created_by, sort_order, created_at, updated_at)
-    VALUES (?, 1, NULL, ?, ?, 'active', 'system', ?, ?, ?)
+      (key, level, parent_key, name, description, status, created_by, fixed, sort_order, created_at, updated_at)
+    VALUES (?, 1, NULL, ?, ?, 'active', 'system', ?, ?, ?, ?)
   `);
   const now = nowIso();
   config.categories.forEach((category, index) => {
-    insert.run(category.key, category.name, category.description || '', index, now, now);
+    const fixed = category.key === 'inbox' || category.fixed ? 1 : 0;
+    insert.run(category.key, category.name, category.description || '', fixed, index, now, now);
   });
   if (!database.prepare('SELECT key FROM categories WHERE key = ?').get('inbox')) {
-    insert.run('inbox', '待归类', '暂时无法确定分类的内容', 9999, now, now);
+    insert.run('inbox', '待归类', '暂时无法确定分类的内容', 1, 9999, now, now);
+  }
+  // inbox 是兜底分类，永远不能被归档。
+  database.prepare("UPDATE categories SET fixed = 1 WHERE key = 'inbox' AND fixed = 0").run();
+
+  // 配置里的固定标记只在第一次启动时写入，之后以数据库和用户设置为准。
+  const seeded = database.prepare("SELECT value FROM meta WHERE key = 'category_fixed_seeded'").get();
+  if (!seeded) {
+    const setFixed = database.prepare('UPDATE categories SET fixed = 1, updated_at = ? WHERE key = ?');
+    for (const category of config.categories) {
+      if (category.fixed) setFixed.run(now, category.key);
+    }
+    database.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('category_fixed_seeded', '1')").run();
   }
 }
 

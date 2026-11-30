@@ -22,6 +22,8 @@ const MAX_CAPTURE_TEXT = 200000;
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
 const MAX_CAPTURE_LINKS = 100;
 const MAX_CAPTURE_MEDIA = 50;
+const MAX_THREAD_TWEETS = 50;
+const MAX_THREAD_TEXT = 20000;
 
 let settingsCache = null;
 let cache = new Map();
@@ -437,6 +439,24 @@ function normalizeCapture(raw) {
     && capture.quoted.content.text.length > MAX_CAPTURE_TEXT) {
     capture.quoted.content.text = capture.quoted.content.text.slice(0, MAX_CAPTURE_TEXT);
     capture.quoted.content.truncated = true;
+  }
+  if (capture.thread && typeof capture.thread === 'object' && Array.isArray(capture.thread.tweets)) {
+    const tweets = [];
+    for (const tweet of capture.thread.tweets.slice(0, MAX_THREAD_TWEETS)) {
+      if (!tweet || typeof tweet !== 'object') continue;
+      if (tweet.content && typeof tweet.content.text === 'string'
+        && tweet.content.text.length > MAX_THREAD_TEXT) {
+        tweet.content.text = tweet.content.text.slice(0, MAX_THREAD_TEXT);
+        tweet.content.truncated = true;
+      }
+      if (Array.isArray(tweet.links)) tweet.links = tweet.links.slice(0, MAX_CAPTURE_LINKS);
+      if (Array.isArray(tweet.media)) tweet.media = tweet.media.slice(0, MAX_CAPTURE_MEDIA);
+      tweets.push(tweet);
+    }
+    capture.thread.tweets = tweets;
+    if (!tweets.length) capture.thread = null;
+  } else {
+    capture.thread = null;
   }
   return { capture };
 }

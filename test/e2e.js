@@ -105,7 +105,14 @@ function copyTweetHtml() {
     + '<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/quotedimg?format=png&name=small" alt="引用图"></div>'
     + '<div role="group"><button type="button" data-testid="like">like</button></div>'
     + '</article></div>'
-    + '</article></body></html>';
+    + '</article>'
+    + '<article data-testid="tweet" id="copy-tweet-2">'
+    + '<div data-testid="User-Name"><a href="/alice"><span>Alice</span></a></div>'
+    + '<a href="/alice/status/790"><time datetime="2026-11-24T18:01:00.000Z">Nov 24</time></a>'
+    + '<div data-testid="tweetText" lang="zh">第二条推文。</div>'
+    + '<div role="group"><button type="button" data-testid="like">like</button></div>'
+    + '</article>'
+    + '</body></html>';
 }
 
 function copyArticleHtml() {
@@ -250,7 +257,7 @@ function startServer() {
       res.end(draftArticleHtml());
       return;
     }
-    if (req.method === 'GET' && url.pathname === '/copy-tweet') {
+    if (req.method === 'GET' && (url.pathname === '/copy-tweet' || url.pathname === '/alice/status/789')) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(copyTweetHtml());
       return;
@@ -655,7 +662,7 @@ async function main() {
 
     const copyPage = await browser.newPage();
     await copyPage.setViewport({ width: 1280, height: 900 });
-    await copyPage.goto(copyOrigin + '/copy-tweet', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await copyPage.goto(copyOrigin + '/alice/status/789', { waitUntil: 'domcontentloaded', timeout: 30000 });
     await copyPage.waitForSelector('#copy-actions .xtr-copy-btn[data-xtr-copy="tweet"]', { timeout: 10000 });
     await copyPage.bringToFront();
     await copyPage.hover('#copy-tweet');
@@ -710,7 +717,9 @@ async function main() {
     assert.equal(tweetCapture.media.length, 1);
     assert.equal(tweetCapture.media[0].url, 'https://pbs.twimg.com/media/abc123?format=jpg&name=large');
     assert.equal(tweetCapture.media[0].alt, '一张图表');
-    assert.equal(tweetCapture.thread, null);
+    assert.equal(tweetCapture.thread.tweets.length, 2);
+    assert.equal(tweetCapture.thread.tweets[0].url, 'https://x.com/alice/status/789');
+    assert.equal(tweetCapture.thread.tweets[1].content.text, '第二条推文。');
     assert.equal(tweetCapture.processingMode, 'full');
     console.log('✓ 推文超级复制发送正文、链接、引用推文和图片');
 

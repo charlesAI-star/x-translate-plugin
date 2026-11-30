@@ -61,7 +61,8 @@ function captureFromEntry(entry) {
     },
     links: entry.links || [],
     quoted: entry.quoted || null,
-    media: entry.media || []
+    media: entry.media || [],
+    thread: entry.thread || null
   };
 }
 

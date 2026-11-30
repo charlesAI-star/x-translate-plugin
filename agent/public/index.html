@@ -54,6 +54,7 @@
         </div>
 
         <div class="sidebar-section sidebar-links">
+          <button class="nav-item" data-view="activity"><span>活跃记录</span></button>
           <button class="nav-item" data-view="weekly">
             <span>每周报告</span><span class="nav-count warn hidden" id="count-proposals">0</span>
           </button>
@@ -166,6 +167,10 @@
               <option value="2">二级分类</option>
               <option value="1">一级分类</option>
             </select>
+          </label>
+          <label class="field checkbox-field" id="category-fixed-field">
+            <input id="category-fixed" type="checkbox" />
+            <span>固定一级分类（每周整理只能提出调整建议，需你批准）</span>
           </label>
           <label class="field" id="category-parent-field">
             <span>所属一级分类</span>

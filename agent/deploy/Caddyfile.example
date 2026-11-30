@@ -1,0 +1,33 @@
+# 放在 VPS 上：/etc/caddy/Caddyfile
+# 域名解析：kb.dreamtohaha.fun -> 65.49.209.151
+# SSH 反向隧道：Mac 上执行
+#   ssh -p 1024 -N -R 127.0.0.1:8788:127.0.0.1:8787 <user>@65.49.209.151
+# Caddy 只反代 VPS 回环地址上的 8788，不直接暴露隧道端口。
+
+kb.dreamtohaha.fun {
+	encode zstd gzip
+
+	# 可选：只允许指定来源 IP / 网段访问。取消注释并替换成你的固定出口 IP。
+	# @allowed remote_ip 203.0.113.10/32 198.51.100.0/24
+	# handle @allowed {
+	# 	reverse_proxy 127.0.0.1:8788
+	# }
+	# respond 403
+
+	reverse_proxy 127.0.0.1:8788 {
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/kb-access.log
+		format console
+	}
+}

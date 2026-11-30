@@ -11,25 +11,31 @@ const BUILTIN_DEFAULTS = {
   host: '127.0.0.1',
   token: '',
   serviceName: 'x-knowledge-agent',
+  security: {
+    allowedIps: [],
+    trustProxy: false,
+    rateLimitPerMinute: 120
+  },
   llm: {
     provider: 'claude-cli',
     command: 'claude',
     model: 'sonnet',
-    timeoutMs: 180000,
+    timeoutMs: 600000,
     maxTurns: 3,
     maxBudgetUsd: 0.5,
     retries: 2,
     safeMode: true
   },
   categories: [
-    { key: 'ai', name: 'AI 与技术', description: 'AI 模型、Agent、开发工具、工程实践、开源项目' },
+    { key: 'ai', name: 'AI 与技术', description: 'AI 模型、Agent、开发工具、工程实践、开源项目', fixed: true },
     { key: 'product', name: '产品与设计', description: '产品思维、用户体验、交互设计、增长、需求判断' },
     { key: 'business', name: '商业与投资', description: '商业模式、创业、投资、市场、经济与行业分析' },
     { key: 'writing', name: '写作与表达', description: '写作方法、内容创作、演讲、沟通与叙事' },
-    { key: 'learning', name: '学习与思维', description: '学习方法、认知科学、思维模型、决策与问题解决' },
-    { key: 'life', name: '生活与健康', description: '健康、习惯、生活方式、心理与个人成长' },
+    { key: 'learning', name: '学习与思维', description: '学习方法、认知科学、思维模型、决策与问题解决', fixed: true },
+    { key: 'life', name: '生活与健康', description: '健康、习惯、生活方式、心理与个人成长', fixed: true },
+    { key: 'work', name: '工作与职业', description: '职业发展、工作方法、协作沟通、项目管理与职场经验', fixed: true },
     { key: 'society', name: '社会与观点', description: '社会议题、文化、历史、政策与公共讨论' },
-    { key: 'inbox', name: '待归类', description: '暂时无法确定分类的内容' }
+    { key: 'inbox', name: '待归类', description: '暂时无法确定分类的内容', fixed: true }
   ],
   weekly: {
     enabled: true,
@@ -40,6 +46,7 @@ const BUILTIN_DEFAULTS = {
     analyzeBatchSize: 20,
     analyzeTextChars: 3000,
     maxL2Actions: 8,
+    maxL1Actions: 2,
     maxCategoryChangesRatio: 0.3,
     minCategoryChanges: 15,
     maxSummariesPerRun: 20
@@ -126,6 +133,16 @@ export function loadConfig() {
   config.weekly.analyzeBatchSize = Math.min(50, Math.max(1, Number(config.weekly.analyzeBatchSize) || 20));
   config.weekly.analyzeTextChars = Math.min(20000, Math.max(500, Number(config.weekly.analyzeTextChars) || 3000));
   config.weekly.maxL2Actions = Math.min(50, Math.max(0, Number(config.weekly.maxL2Actions) || 0));
+  config.weekly.maxL1Actions = Math.min(10, Math.max(0, Number(config.weekly.maxL1Actions) || 0));
+  const security = isPlainObject(config.security) ? config.security : {};
+  const rawIps = Array.isArray(security.allowedIps)
+    ? security.allowedIps
+    : String(security.allowedIps || '').split(',');
+  config.security = {
+    allowedIps: rawIps.map((item) => String(item).trim()).filter(Boolean),
+    trustProxy: security.trustProxy === true || /^(1|true|yes|on)$/i.test(String(security.trustProxy ?? '').trim()),
+    rateLimitPerMinute: Math.min(100000, Math.max(0, Number(security.rateLimitPerMinute) || 0))
+  };
   const categoryChangeRatio = Number(config.weekly.maxCategoryChangesRatio);
   config.weekly.maxCategoryChangesRatio = Number.isFinite(categoryChangeRatio)
     ? Math.min(1, Math.max(0, categoryChangeRatio))

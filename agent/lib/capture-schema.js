@@ -15,7 +15,9 @@ const LIMITS = {
   linkText: 500,
   mediaText: 500,
   links: 100,
-  media: 50
+  media: 50,
+  threadTweets: 50,
+  threadText: 20000
 };
 
 function cut(value, max) {
@@ -54,16 +56,68 @@ function normalizeMedia(media) {
     if (!item || typeof item !== 'object') continue;
     const url = cut(item.url, 2000).trim();
     const previewUrl = cut(item.previewUrl, 2000).trim();
-    if (!isHttpUrl(url) && !isHttpUrl(previewUrl)) continue;
+    const posterUrl = cut(item.posterUrl, 2000).trim();
+    if (!isHttpUrl(url) && !isHttpUrl(previewUrl) && !isHttpUrl(posterUrl)) continue;
+    const type = cut(item.type, 50).trim().toLowerCase();
     out.push({
-      type: cut(item.type, 50) || 'image',
+      type: ['image', 'video', 'gif'].includes(type) ? type : 'image',
       url: isHttpUrl(url) ? url : '',
       previewUrl: isHttpUrl(previewUrl) ? previewUrl : '',
+      posterUrl: isHttpUrl(posterUrl) ? posterUrl : '',
       alt: cut(item.alt, LIMITS.mediaText),
-      caption: cut(item.caption, LIMITS.mediaText)
+      caption: cut(item.caption, LIMITS.mediaText),
+      width: clampNumber(item.width, 0, 20000),
+      height: clampNumber(item.height, 0, 20000),
+      durationMs: clampNumber(item.durationMs, 0, 24 * 3600 * 1000)
     });
   }
   return out;
+}
+
+function clampNumber(value, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function normalizeThreadTweet(tweet) {
+  if (!tweet || typeof tweet !== 'object') return null;
+  const content = tweet.content && typeof tweet.content === 'object' ? tweet.content : {};
+  const text = cut(content.text, LIMITS.threadText);
+  const rawUrl = cut(tweet.url, 2000).trim();
+  const url = isHttpUrl(rawUrl) ? rawUrl : '';
+  if (!text && !url) return null;
+  return {
+    id: cut(tweet.id, 500) || url,
+    url,
+    author: normalizeAuthor(tweet.author),
+    publishedAt: cut(tweet.publishedAt, 100) || null,
+    content: {
+      text,
+      language: cut(content.language, 50) || null
+    },
+    links: normalizeLinks(tweet.links),
+    media: normalizeMedia(tweet.media)
+  };
+}
+
+function normalizeThread(thread) {
+  if (!thread || typeof thread !== 'object') return null;
+  const source = Array.isArray(thread.tweets) ? thread.tweets : [];
+  const tweets = [];
+  for (const tweet of source) {
+    if (tweets.length >= LIMITS.threadTweets) break;
+    const normalized = normalizeThreadTweet(tweet);
+    if (normalized) tweets.push(normalized);
+  }
+  if (!tweets.length) return null;
+  const rawUrl = cut(thread.url, 2000).trim();
+  return {
+    id: cut(thread.id, 500) || `thread:${tweets[0].id}`,
+    url: isHttpUrl(rawUrl) ? rawUrl : tweets[0].url,
+    author: normalizeAuthor(thread.author) || tweets[0].author,
+    tweets
+  };
 }
 
 function normalizeQuoted(quoted) {
@@ -137,7 +191,7 @@ export function validateCapture(raw) {
     links: normalizeLinks(raw.links),
     quoted: normalizeQuoted(raw.quoted),
     media: normalizeMedia(raw.media),
-    thread: raw.thread && typeof raw.thread === 'object' ? raw.thread : null,
+    thread: normalizeThread(raw.thread),
     client: raw.client && typeof raw.client === 'object'
       ? { name: cut(raw.client.name, 100), version: cut(raw.client.version, 100) }
       : { name: '', version: '' }

@@ -5,8 +5,10 @@
 - 接收协议：[`docs/super-copy-agent-api.md`](../docs/super-copy-agent-api.md)（`POST /ingest`、`GET /health`）
 - 分析引擎：本机 **Claude Code CLI**（无 Anthropic API Key 也能用）
 - 存储：SQLite + 原始 JSON + Markdown
-- 分类：一级分类稳定，二级分类可动态调整；一级分类调整必须由你确认
+- 分类：固定的一级分类需你批准才能调整，非固定一级分类和二级分类可由每周 Agent 自主调整
 - 处理模式：`save`（只保存）/ `classify`（只整理分类）/ `full`（整理并分析）
+- 媒体与推文串：保存图片、视频封面、时长和同一作者的整串推文
+- 运行方式：macOS `launchd` 开机自启与崩溃重启；可选 SSH 反向隧道 + Caddy HTTPS 远程访问
 
 ---
 
@@ -51,7 +53,7 @@ claude -p --output-format json --json-schema <schema> --model sonnet ...
     "provider": "claude-cli",
     "command": "claude",
     "model": "sonnet",
-    "timeoutMs": 180000,
+    "timeoutMs": 600000,
     "maxTurns": 3,
     "maxBudgetUsd": 0.5,
     "retries": 2,
@@ -82,16 +84,17 @@ Agent 会禁用 Claude CLI 的工具（Bash、文件读写、Web 访问等），
 ## Web UI
 
 - **全部内容 / 待整理 / 仅保存 / 待分析 / 已分析 / 失败**：按状态筛选。
-- **分类树**：点击一级或二级分类过滤内容。
+- **活跃记录**：GitHub 风格热力图，展示最近一年或指定年份每天的新增、想法、分类调整、周整理和 AI 分析；点击日期可筛选当天内容。
+- **分类树**：点击一级或二级分类过滤内容；固定分类带「固定」标记。
 - **内容详情**：
-  - 查看摘要、要点、标签、原文、引用推文、链接和媒体说明；
+  - 查看摘要、要点、标签、原文、引用推文、整串推文、链接和图片/视频媒体；
   - 手动移动分类；
   - 添加、编辑、删除「我的想法」；
   - 立即「完整分析」或「仅整理分类」；
-  - 删除/恢复（软删除，进入回收站）；条目正在整理时会提示「正在整理，请勿删除」，删除会终止当前 Claude CLI 调用，恢复后重新入队；删除确认也会再次提醒。
+  - 删除/恢复（软删除，进入回收站）；回收站中的条目可以「彻底删除」，同时清除数据库记录、原始 JSON 和 Markdown；条目正在整理时会提示「正在整理，请勿删除」，删除会终止当前 Claude CLI 调用，恢复后重新入队；删除确认也会再次提醒。
 - **每周报告**：查看历史周报、分类变化、手动分类被覆盖的条目、一级分类提案；可以取消/恢复任务或回滚本次分类调整。
 - **分类总结**：每次全量整理后按一级分类生成，可导出 Markdown。
-- **分类管理**：新建一级/二级分类、改名、归档。一级分类也可以手动维护。
+- **分类管理**：新建一级/二级分类、改名、归档；一级分类可切换「固定 / 取消固定」。固定分类的改名和归档由 Agent 生成提案，非固定分类由 Agent 直接执行。
 - **设置**：配置访问 Token（只保存在浏览器 `localStorage`），复制插件接收地址。
 
 移动、删除、添加想法只会在你主动操作时发生，Agent 不会自动执行。
@@ -105,7 +108,7 @@ Agent 会禁用 Claude CLI 的工具（Bash、文件读写、Web 访问等），
 阶段：
 
 1. **scan**：扫描全部条目和分类统计。
-2. **govern**：模型判断二级分类的创建/改名/合并/归档；一级分类只生成提案，不自动执行。
+2. **govern**：模型判断二级分类的创建/改名/合并/归档；非固定一级分类可直接创建/改名/归档（每次最多 `maxL1Actions` 条），固定一级分类只生成提案。
 3. **analyze**：分批（默认 20 条/批）重新分析**所有**条目，刷新摘要、要点、标签；分类变化有稳定性上限（默认最多 30%，且至少 15 条），避免一次改动过多。
 4. **summarize**：按一级分类生成学习总结，包含二级分类小节、主题和学习顺序。
 5. **report**：生成周报，列出新增、分析量、分类变化、手动分类覆盖、待确认提案和数据质量。
@@ -113,7 +116,8 @@ Agent 会禁用 Claude CLI 的工具（Bash、文件读写、Web 访问等），
 规则：
 
 - 二级分类由 Agent 自主管理，归档不删除内容；条目会迁移到父级或目标分类。
-- 一级分类的创建/归档只写入 `proposals`，必须在 UI/CLI 中批准。
+- 非固定一级分类由 Agent 直接管理；固定一级分类的创建/改名/归档写入 `proposals`，必须在 UI/CLI 中批准。
+- 「待归类 / inbox」永远固定且不能归档。
 - 你手动设置过的分类允许被每周分析覆盖，但会在周报中标注 `manual_override`；可在周报里复核。
 - 回滚只撤销该次任务产生的**分类移动**，不会回滚摘要/标签等分析结果。
 - 任务状态保存在 SQLite，服务重启后可以从断点恢复。
@@ -129,6 +133,7 @@ Agent 会禁用 Claude CLI 的工具（Bash、文件读写、Web 访问等），
 | `analyzeBatchSize` | `20` | 每批分析条数 |
 | `analyzeTextChars` | `3000` | 每条送入模型的正文上限 |
 | `maxL2Actions` | `8` | 每次最多执行的二级分类调整 |
+| `maxL1Actions` | `2` | 每次最多直接执行的非固定一级分类调整 |
 | `maxCategoryChangesRatio` | `0.3` | 分类变化上限比例 |
 | `minCategoryChanges` | `15` | 分类变化上限的最小值 |
 | `maxSummariesPerRun` | `20` | 每次最多生成的分类总结数 |
@@ -151,7 +156,10 @@ node agent/cli.js move x:tweet:1234567890 --l1 product --l2 l2_xxx
 node agent/cli.js process x:tweet:1234567890 --mode full
 node agent/cli.js delete x:tweet:1234567890
 node agent/cli.js restore x:tweet:1234567890
+node agent/cli.js purge x:tweet:1234567890
+node agent/cli.js activity --days 365
 node agent/cli.js categories
+node agent/cli.js category-fixed ai on
 node agent/cli.js weekly run
 node agent/cli.js weekly list
 node agent/cli.js weekly show 2026-W48-xxxx
@@ -181,14 +189,15 @@ node agent/cli.js status --endpoint http://127.0.0.1:8787 --token your-token
 | `GET` | `/health` | 健康检查，公开 |
 | `POST` | `/ingest` | 接收 `xtr.capture/1` |
 | `GET` | `/api/status` | 统计、队列、LLM、当前周任务 |
-| `GET` | `/api/entries` | 列表，支持 `q/category/status/deleted/sort/limit/offset`；`status` 可用逗号分隔 |
-| `GET/PATCH` | `/api/entries/:id` | 详情；PATCH 支持移动分类、删除、恢复 |
+| `GET` | `/api/entries` | 列表，支持 `q/category/status/deleted/date/sort/limit/offset`；`status` 可用逗号分隔 |
+| `GET/PATCH/DELETE` | `/api/entries/:id` | 详情；PATCH 支持移动分类、删除、恢复；DELETE 彻底删除回收站条目（`?force=1` 可直接删除正式条目） |
+| `GET` | `/api/activity` | 每日活动统计，支持 `year=2026` 或 `days=365` |
 | `POST` | `/api/entries/:id/process` | `{ "mode": "classify" \| "full" }` |
 | `POST` | `/api/entries/:id/retry` | 重试失败条目 |
 | `POST` | `/api/entries/:id/notes` | 添加想法 |
 | `PATCH/DELETE` | `/api/notes/:id` | 修改/删除想法 |
-| `GET/POST` | `/api/categories` | 分类树 / 新建分类 |
-| `PATCH/DELETE` | `/api/categories/:key` | 改名 / 归档 |
+| `GET/POST` | `/api/categories` | 分类树 / 新建分类（可带 `fixed`） |
+| `PATCH/DELETE` | `/api/categories/:key` | 改名 / 切换固定 / 归档 |
 | `GET` | `/api/summaries` | 分类总结 |
 | `POST` | `/api/export/summaries` | 导出分类总结 Markdown |
 | `GET` | `/api/weekly` | 周任务列表 |
@@ -214,7 +223,7 @@ agent/data/
 
 备份时复制整个 `agent/data/` 即可。`kb.sqlite` 使用 WAL，运行中复制建议先停止服务，或同时复制 `-wal` / `-shm` 文件。
 
-原始 JSON 永久保留；删除条目只是软删除，Markdown 会被移除，但 capture JSON 和分析事件仍在数据库中。
+软删除会把条目移入回收站并移除 Markdown，capture JSON 仍保留；彻底删除（purge）会同时删除条目、笔记、事件、capture 记录和磁盘上的原始 JSON / Markdown，无法恢复。
 
 ---
 
@@ -256,7 +265,15 @@ KB_DATA_DIR=/Users/programs/x-knowledge/data \
 node /Users/programs/x-knowledge/app/server.js
 ```
 
-需要长期稳定运行时，建议用 macOS `launchd` 或 `pm2` 托管，并在启动环境中显式配置 `node`、`claude` 的路径以及 Claude CLI 依赖的环境变量（例如本地路由的 `ANTHROPIC_BASE_URL`）。终端关闭后前台进程会停止。
+长期运行建议用仓库自带的 launchd 脚本托管；它会在登录时自启、进程退出后自动重启，并显式设置 `node`、`claude` 的路径与配置/数据目录：
+
+```bash
+agent/scripts/install-launchd.sh /Users/programs/x-knowledge
+agent/scripts/status-launchd.sh /Users/programs/x-knowledge
+agent/scripts/uninstall-launchd.sh /Users/programs/x-knowledge
+```
+
+Claude CLI 的 `ANTHROPIC_BASE_URL` 等环境变量应写在 `~/.claude/settings.json` 的 `env` 中，launchd 不会继承终端环境。远程 HTTPS 接入见 [deploy/remote-access.md](deploy/remote-access.md)。
 
 > 部署脚本默认要求源码没有未提交改动；开发中预览可用 `--dry-run`，确需从工作区部署时加 `--allow-dirty`。
 
@@ -277,7 +294,23 @@ node /Users/programs/x-knowledge/app/server.js
 | `KB_LLM_MODEL` | 模型，默认 `sonnet` |
 | `KB_WEEKLY_ENABLED` | `1/0` 覆盖自动周任务开关 |
 
-`config.json` 不进入 Git；其中的 `categories` 是首次启动时写入的一级分类种子；之后以数据库为准，修改配置不会覆盖已存在的分类。
+`config.json` 不进入 Git；其中的 `categories` 是首次启动时写入的一级分类种子；`fixed: true` 的分类需要你批准才能由 Agent 调整。种子只在首次启动时写入，之后以数据库和 UI 中的设置为准。
+
+安全相关配置：
+
+```json
+{
+  "security": {
+    "allowedIps": [],
+    "trustProxy": false,
+    "rateLimitPerMinute": 120
+  }
+}
+```
+
+- `allowedIps`：可填 IP 或 IPv4 CIDR；为空表示不按来源限制。
+- `trustProxy`：仅当服务在回环地址且前面有可信反向代理时开启，才会读取 `X-Forwarded-For`。
+- `rateLimitPerMinute`：`/api/*` 与 `/ingest` 的每 IP 每分钟请求上限；本机回环地址在未开启 `trustProxy` 时不受限。
 
 ---
 
@@ -290,8 +323,9 @@ node /Users/programs/x-knowledge/app/server.js
 - API 不发送 CORS 头；Web UI 与 API 同源；所有 `/api/*` 写操作要求 `application/json`，避免普通表单跨站触发。
 - Markdown 渲染会转义 HTML，链接只允许 `http/https`。
 - 日志不记录请求正文和 Token。
+- 媒体只保存 URL，不下载；CSP 允许 `https:` 图片和媒体，但不会执行远程脚本。
 
-远程部署建议：反向代理 + HTTPS + 强 Token，并限制来源 IP。
+远程部署建议：反向代理 + HTTPS + 强 Token + 来源 IP 限制，完整步骤见 [deploy/remote-access.md](deploy/remote-access.md)。
 
 ---
 

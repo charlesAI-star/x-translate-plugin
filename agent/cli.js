@@ -10,10 +10,11 @@ const USAGE = `X 知识库 agent CLI
 读取：
   status                         服务、队列与统计
   stats                          只输出统计
-  list [--status s] [--category k] [--q 词] [--limit n] [--deleted]
+  list [--status s] [--category k] [--q 词] [--date YYYY-MM-DD] [--limit n] [--deleted]
   search <关键词>
   show <id>                      查看条目详情
   notes <id>                     查看条目想法
+  activity [--year y] [--days n] 每日活跃记录
 
 整理：
   process <id> --mode full|classify
@@ -22,11 +23,13 @@ const USAGE = `X 知识库 agent CLI
   note <id> <想法正文>
   delete <id>
   restore <id>
+  purge <id> [--force]           从回收站彻底删除（--force 可直接删除正式条目）
 
 分类：
   categories
-  category-add --level 1|2 --name 名称 [--parent <l1>] [--description 说明]
+  category-add --level 1|2 --name 名称 [--parent <l1>] [--description 说明] [--fixed]
   category-rename <key> --name 名称 [--description 说明]
+  category-fixed <key> on|off
   category-archive <key> [--target-key <key>]
 
 周整理：
@@ -48,7 +51,7 @@ const USAGE = `X 知识库 agent CLI
   --json                             输出原始 JSON
 `;
 
-const BOOLEAN_FLAGS = new Set(['json', 'deleted', 'help']);
+const BOOLEAN_FLAGS = new Set(['json', 'deleted', 'help', 'fixed', 'force']);
 
 function parseArgs(argv) {
   const positional = [];
@@ -202,12 +205,28 @@ async function main() {
     return;
   }
 
+  if (command === 'activity') {
+    const params = new URLSearchParams();
+    if (flags.year) params.set('year', String(flags.year));
+    if (flags.days) params.set('days', String(flags.days));
+    params.set('days', params.get('days') || '365');
+    const data = await request(`/api/activity?${params.toString()}`);
+    if (wantJson()) return printJson(data);
+    console.log(`${data.start} ~ ${data.end}：活跃 ${data.activeDays} 天`);
+    console.log(`新增 ${data.totals.added} · 想法 ${data.totals.notes} · 分类调整 ${data.totals.moves} · 周整理 ${data.totals.weekly} · AI 分析 ${data.totals.analyzed}`);
+    for (const day of data.days) {
+      console.log(`${day.date}  ${String(day.total).padStart(3)} 次  (新增 ${day.added} / 想法 ${day.notes} / 调整 ${day.moves} / 周整理 ${day.weekly})`);
+    }
+    return;
+  }
+
   if (command === 'list' || command === 'search') {
     const params = new URLSearchParams();
     const q = command === 'search' ? rest.join(' ') : flags.q;
     if (q) params.set('q', q);
     if (flags.status) params.set('status', flags.status);
     if (flags.category) params.set('category', flags.category);
+    if (flags.date && flags.date !== true) params.set('date', String(flags.date));
     if (flags.deleted) params.set('deleted', '1');
     params.set('limit', String(flags.limit || 20));
     const data = await request(`/api/entries?${params.toString()}`);
@@ -326,11 +345,21 @@ async function main() {
     return;
   }
 
+  if (command === 'purge') {
+    const id = rest[0];
+    if (!id) throw new Error('缺少条目 id');
+    const suffix = flags.force ? '?force=1' : '';
+    const data = await request(`/api/entries/${encodeURIComponent(id)}${suffix}`, { method: 'DELETE' });
+    if (wantJson()) return printJson(data);
+    console.log(`已彻底删除：${id}`);
+    return;
+  }
+
   if (command === 'categories') {
     const data = await request('/api/categories');
     if (wantJson()) return printJson(data);
     for (const l1 of data.tree) {
-      console.log(`${l1.name} (${l1.key}) · ${l1.count} 条`);
+      console.log(`${l1.name} (${l1.key}) · ${l1.count} 条${l1.fixed ? ' · 固定' : ''}`);
       for (const l2 of l1.children || []) {
         console.log(`  └ ${l2.name} (${l2.key}) · ${l2.count} 条`);
       }
@@ -351,7 +380,8 @@ async function main() {
         level: Number(flags.level || (flags.parent ? 2 : 1)),
         parentKey: flags.parent && flags.parent !== true ? String(flags.parent) : null,
         name: flags.name && flags.name !== true ? String(flags.name) : '',
-        description: flags.description && flags.description !== true ? String(flags.description) : ''
+        description: flags.description && flags.description !== true ? String(flags.description) : '',
+        fixed: Boolean(flags.fixed)
       }
     });
     if (wantJson()) return printJson(data);
@@ -372,6 +402,23 @@ async function main() {
     });
     if (wantJson()) return printJson(data);
     console.log(`已重命名：${key} → ${data.category.name}`);
+    return;
+  }
+
+  if (command === 'category-fixed') {
+    const key = rest[0];
+    const value = String(rest[1] || '').toLowerCase();
+    if (!key) throw new Error('缺少分类 key');
+    if (!['on', 'off', 'true', 'false', '1', '0'].includes(value)) {
+      throw new Error('用法：category-fixed <key> on|off');
+    }
+    const fixed = ['on', 'true', '1'].includes(value);
+    const data = await request(`/api/categories/${encodeURIComponent(key)}`, {
+      method: 'PATCH',
+      body: { fixed }
+    });
+    if (wantJson()) return printJson(data);
+    console.log(`${fixed ? '已固定' : '已取消固定'}：${data.category.name} (${key})`);
     return;
   }
 

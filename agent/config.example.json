@@ -3,11 +3,16 @@
   "host": "127.0.0.1",
   "token": "",
   "serviceName": "x-knowledge-agent",
+  "security": {
+    "allowedIps": [],
+    "trustProxy": false,
+    "rateLimitPerMinute": 120
+  },
   "llm": {
     "provider": "claude-cli",
     "command": "claude",
     "model": "sonnet",
-    "timeoutMs": 180000,
+    "timeoutMs": 600000,
     "maxTurns": 3,
     "maxBudgetUsd": 0.5,
     "retries": 2,
@@ -17,7 +22,8 @@
     {
       "key": "ai",
       "name": "AI 与技术",
-      "description": "AI 模型、Agent、开发工具、工程实践、开源项目"
+      "description": "AI 模型、Agent、开发工具、工程实践、开源项目",
+      "fixed": true
     },
     {
       "key": "product",
@@ -37,12 +43,20 @@
     {
       "key": "learning",
       "name": "学习与思维",
-      "description": "学习方法、认知科学、思维模型、决策与问题解决"
+      "description": "学习方法、认知科学、思维模型、决策与问题解决",
+      "fixed": true
     },
     {
       "key": "life",
       "name": "生活与健康",
-      "description": "健康、习惯、生活方式、心理与个人成长"
+      "description": "健康、习惯、生活方式、心理与个人成长",
+      "fixed": true
+    },
+    {
+      "key": "work",
+      "name": "工作与职业",
+      "description": "职业发展、工作方法、协作沟通、项目管理与职场经验",
+      "fixed": true
     },
     {
       "key": "society",
@@ -52,7 +66,8 @@
     {
       "key": "inbox",
       "name": "待归类",
-      "description": "暂时无法确定分类的内容"
+      "description": "暂时无法确定分类的内容",
+      "fixed": true
     }
   ],
   "weekly": {
@@ -64,6 +79,7 @@
     "analyzeBatchSize": 20,
     "analyzeTextChars": 3000,
     "maxL2Actions": 8,
+    "maxL1Actions": 2,
     "maxCategoryChangesRatio": 0.3,
     "minCategoryChanges": 15,
     "maxSummariesPerRun": 20

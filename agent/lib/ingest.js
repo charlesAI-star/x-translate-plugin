@@ -87,8 +87,8 @@ export function ingestCapture(raw) {
       INSERT OR IGNORE INTO captures
         (id, schema, captured_at, source_type, source_url, author_name, author_handle,
          published_at, language, title, text, truncated, links_json, quoted_json,
-         media_json, raw_json, received_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         media_json, thread_json, raw_json, received_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       capture.id,
       capture.schema,
@@ -105,6 +105,7 @@ export function ingestCapture(raw) {
       JSON.stringify(capture.links),
       capture.quoted ? JSON.stringify(capture.quoted) : null,
       JSON.stringify(capture.media),
+      capture.thread ? JSON.stringify(capture.thread) : null,
       JSON.stringify(raw),
       nowIso()
     );
