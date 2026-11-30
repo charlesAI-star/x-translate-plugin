@@ -41,6 +41,11 @@ function uploadIdsFromCapture(capture) {
       if (match) ids.add(match[1]);
     }
   }
+  // 富文本笔记的图片写在 Markdown 正文里，也需要绑定上传记录。
+  const text = String(capture.content?.text || '');
+  for (const match of text.matchAll(/\/uploads\/([a-f0-9-]{36})\.(?:png|jpe?g|webp|gif)/gi)) {
+    ids.add(match[1]);
+  }
   return [...ids];
 }
 
@@ -99,9 +104,9 @@ export function ingestCapture(raw) {
     const result = db.prepare(`
       INSERT OR IGNORE INTO captures
         (id, schema, captured_at, source_type, source_url, author_name, author_handle,
-         published_at, language, title, text, truncated, links_json, quoted_json,
+         published_at, language, title, text, text_format, truncated, links_json, quoted_json,
          media_json, thread_json, raw_json, received_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       capture.id,
       capture.schema,
@@ -114,6 +119,7 @@ export function ingestCapture(raw) {
       capture.source.language,
       capture.content.title,
       capture.content.text,
+      capture.content.format || 'plain',
       capture.content.truncated ? 1 : 0,
       JSON.stringify(capture.links),
       capture.quoted ? JSON.stringify(capture.quoted) : null,

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS captures (
   language TEXT,
   title TEXT,
   text TEXT NOT NULL,
+  text_format TEXT NOT NULL DEFAULT 'plain',
   truncated INTEGER NOT NULL DEFAULT 0,
   links_json TEXT NOT NULL DEFAULT '[]',
   quoted_json TEXT,
@@ -168,6 +169,7 @@ export function getDb() {
   ensureColumn(db, 'entries', 'processing_mode', "TEXT NOT NULL DEFAULT 'full'");
   ensureColumn(db, 'categories', 'fixed', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'captures', 'thread_json', 'TEXT');
+  ensureColumn(db, 'captures', 'text_format', "TEXT NOT NULL DEFAULT 'plain'");
   seedCategories(config);
   setMetaIfMissing('schema_version', '1');
   return db;

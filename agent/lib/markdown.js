@@ -72,7 +72,8 @@ export function buildEntryMarkdown(entry) {
   }
 
   if (entry.content?.text) {
-    lines.push('## 原文', '', quoteBlock(entry.content.text), '');
+    const body = entry.content.format === 'markdown' ? entry.content.text : quoteBlock(entry.content.text);
+    lines.push('## 原文', '', body, '');
     if (entry.content.truncated) lines.push('> （原文在采集时被截断）', '');
   }
 
@@ -239,7 +240,17 @@ function renderInline(text) {
         return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
       }
       let html = escapeHtml(part);
-      html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (match, label, url) => {
+      html = html.replace(
+        /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|\/uploads\/[a-f0-9-]{36}\.(?:png|jpe?g|webp|gif))\)/gi,
+        (match, alt, url) => {
+          const rawUrl = url.replace(/&amp;/g, '&');
+          if (!isHttpUrl(rawUrl) && !/^\/uploads\/[a-f0-9-]{36}\.(?:png|jpe?g|webp|gif)$/i.test(rawUrl)) {
+            return match;
+          }
+          return `<img src="${url}" alt="${alt}" loading="lazy">`;
+        }
+      );
+      html = html.replace(/(?<!!)\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (match, label, url) => {
         const rawUrl = url.replace(/&amp;/g, '&');
         if (!isHttpUrl(rawUrl)) return match;
         return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
@@ -352,6 +363,12 @@ export function renderEntryForApi(entry) {
   if (!entry) return null;
   return {
     ...entry,
+    content: entry.content
+      ? {
+          ...entry.content,
+          html: entry.content.format === 'markdown' ? renderMarkdownHtml(entry.content.text) : ''
+        }
+      : entry.content,
     notes: (entry.notes || []).map((note) => ({
       ...note,
       body_html: renderMarkdownHtml(note.body)

@@ -20,7 +20,7 @@ function entrySelect(includeText) {
       e.deleted_at, e.created_at, e.updated_at,
       c.source_type, c.source_url, c.author_name, c.author_handle,
       c.published_at, c.language, c.captured_at, c.title AS capture_title,
-      c.truncated, c.links_json, c.quoted_json, c.media_json, c.thread_json,
+      c.text_format, c.truncated, c.links_json, c.quoted_json, c.media_json, c.thread_json,
       ${includeText ? 'c.text,' : ''}
       c1.name AS l1_name, c2.name AS l2_name,
       (SELECT COUNT(*) FROM notes n WHERE n.entry_id = e.id) AS note_count
@@ -62,6 +62,7 @@ function rowToEntry(row, { full = false } = {}) {
     entry.content = {
       title: row.capture_title || null,
       text: row.text || '',
+      format: row.text_format === 'markdown' ? 'markdown' : 'plain',
       truncated: Boolean(row.truncated)
     };
     entry.links = parseJson(row.links_json, []);
@@ -245,8 +246,26 @@ export function createEntryFromCapture(capture, mode = 'full') {
 }
 
 function firstLine(text) {
-  const line = String(text || '').split('\n').map((s) => s.trim()).find(Boolean) || '';
-  return truncate(line, 120);
+  const lines = String(text || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (const line of lines) {
+    if (/^!\[[^\]]*\]\([^)]*\)$/.test(line) || /^```/.test(line) || /^---+$/.test(line)) continue;
+    const cleaned = line
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/^#{1,6}\s+/, '')
+      .replace(/^>\s?/, '')
+      .replace(/^[-*+]\s+/, '')
+      .replace(/^\d+[.)]\s+/, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\*([^*]+)\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .trim();
+    if (cleaned) return truncate(cleaned, 120);
+  }
+  return '';
 }
 
 export function setEntryProcessing(id) {

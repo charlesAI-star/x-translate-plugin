@@ -118,6 +118,12 @@ function canManageSettings(req) {
   return !loadConfig().token && isDirectLocal(req);
 }
 
+function canReadUpload(req) {
+  if (isTokenAuthorized(req) || isSessionAuthorized(req)) return true;
+  // <img> 无法携带 Bearer token；本机回环直连仍可读取上传图片。
+  return isDirectLocal(req);
+}
+
 function normalizeIp(value) {
   let ip = String(value || '').trim();
   if (!ip) return '';
@@ -484,6 +490,7 @@ async function handleUpload(req, res) {
 async function handleUploadFile(req, res, pathname) {
   const match = pathname.match(UPLOAD_FILE_RE);
   if (!match) throw new HttpError(404, 'not_found', '未找到');
+  if (!canReadUpload(req)) throw new HttpError(401, 'unauthorized', '需要登录后查看图片');
   const fileName = match[1].toLowerCase();
   const dir = uploadsDir();
   const file = path.join(dir, fileName);

@@ -350,6 +350,11 @@ test('uploads are stored locally and purged with their entry', async () => {
   assert.match(served.headers.get('content-type') || '', /image\/png/);
   assert.deepEqual(Buffer.from(await served.arrayBuffer()), png);
 
+  const remoteServed = await fetch(base + uploadBody.upload.url, {
+    headers: { 'X-Forwarded-For': '203.0.113.9' }
+  });
+  assert.equal(remoteServed.status, 401);
+
   const result = await api('/ingest', {
     method: 'POST',
     body: manualCapture('manual:upload:1', {
@@ -377,6 +382,57 @@ test('uploads are stored locally and purged with their entry', async () => {
   const purged = await api('/api/entries/manual%3Aupload%3A1', { method: 'DELETE' });
   assert.equal(purged.status, 200);
   assert.equal(fs.existsSync(file), false);
+  assert.equal(db.prepare('SELECT id FROM uploads WHERE id = ?').get(uploadBody.upload.id), undefined);
+});
+
+test('manual markdown notes render rich text and inline uploaded images', async () => {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const uploaded = await fetch(`${base}/api/uploads`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-token', 'Content-Type': 'image/png' },
+    body: png
+  });
+  assert.equal(uploaded.status, 201);
+  const uploadBody = await uploaded.json();
+  const text = [
+    '## 今日记录',
+    '',
+    '**重点**：看一下这张图。',
+    '',
+    `![截图](${uploadBody.upload.url})`,
+    '',
+    '- 第一项',
+    '- 第二项'
+  ].join('\n');
+
+  const result = await api('/ingest', {
+    method: 'POST',
+    body: manualCapture('manual:markdown:1', {
+      content: { title: null, text, format: 'markdown' }
+    })
+  });
+  assert.equal(result.status, 202);
+
+  const saved = await entry('manual:markdown:1');
+  assert.equal(saved.content.format, 'markdown');
+  assert.equal(saved.title, '今日记录');
+  assert.match(saved.content.html, /<h2>今日记录<\/h2>/);
+  assert.match(saved.content.html, /<strong>重点<\/strong>/);
+  assert.match(saved.content.html, /<img src="\/uploads\/[a-f0-9-]{36}\.png" alt="截图"/);
+  assert.match(saved.content.html, /<li>第一项<\/li>/);
+
+  const db = getDb();
+  const row = db.prepare('SELECT entry_id, file_name FROM uploads WHERE id = ?').get(uploadBody.upload.id);
+  assert.equal(row.entry_id, 'manual:markdown:1');
+  const markdown = fs.readFileSync(saved.markdown_path, 'utf8');
+  assert.match(markdown, /\*\*重点\*\*/);
+  assert.doesNotMatch(markdown, /^> \*\*重点\*\*/m);
+
+  await api('/api/entries/manual%3Amarkdown%3A1', { method: 'PATCH', body: { deleted: true } });
+  await api('/api/entries/manual%3Amarkdown%3A1', { method: 'DELETE' });
   assert.equal(db.prepare('SELECT id FROM uploads WHERE id = ?').get(uploadBody.upload.id), undefined);
 });
 

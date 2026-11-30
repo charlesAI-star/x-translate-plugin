@@ -190,6 +190,7 @@ export function validateCapture(raw) {
   const rawText = asString(content.text);
   if (!isManual && !rawText.trim()) return fail('empty_text', 'content.text 不能为空');
   const text = rawText.slice(0, LIMITS.text);
+  const textFormat = isManual && content.format === 'markdown' ? 'markdown' : 'plain';
   const links = normalizeLinks(raw.links);
   const media = normalizeMedia(raw.media);
   if (isManual && !text.trim() && !links.length && !media.length) {
@@ -214,6 +215,7 @@ export function validateCapture(raw) {
         ? null
         : cut(content.title, LIMITS.title),
       text,
+      format: textFormat,
       truncated: Boolean(content.truncated) || rawText.length > LIMITS.text
     },
     links,
