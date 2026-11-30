@@ -1,12 +1,16 @@
-# 放在 VPS 上：/etc/caddy/Caddyfile
+# 放在 VPS 上：/etc/caddy/sites/kb-dreamtohaha.conf（由 /etc/caddy/Caddyfile 的 sites/*.conf 导入）
 # 域名解析：kb.dreamtohaha.fun -> 65.49.209.151
 # SSH 反向隧道（Mac 上执行）：
 #   ssh -p 1024 -N -R 127.0.0.1:8788:127.0.0.1:8787 <user>@65.49.209.151
 #
 # VPS 只负责 TLS 终止和反向代理，不安装 agent，也不保存知识库数据。
 # 隧道只绑定 VPS 回环地址，公网无法直接访问 8788。
+#
+# 本机 VPS 的 443 已被 xray Reality 占用，所以这里用 8443。
+# 如果 443 空闲，把站点地址改成 kb.dreamtohaha.fun 即可。
+# Caddy 会在 80 端口自动完成 HTTP->HTTPS 跳转和证书签发。
 
-kb.dreamtohaha.fun {
+kb.dreamtohaha.fun:8443 {
 	encode zstd gzip
 
 	# 默认只暴露插件需要的两个入口：POST /ingest 和 GET /health。

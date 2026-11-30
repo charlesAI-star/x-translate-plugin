@@ -79,7 +79,7 @@ if ! "$SSH_BIN" "${SSH_OPTIONS[@]}" "$SSH_TARGET" true; then
 fi
 
 ARGS_XML=""
-for arg in "${SSH_OPTIONS[@]}" "-N" "-R" "127.0.0.1:$REMOTE_PORT:127.0.0.1:$LOCAL_PORT" "$SSH_TARGET"; do
+for arg in "$SSH_BIN" "${SSH_OPTIONS[@]}" "-N" "-R" "127.0.0.1:$REMOTE_PORT:127.0.0.1:$LOCAL_PORT" "$SSH_TARGET"; do
   escaped="${arg//&/&amp;}"
   escaped="${escaped//</&lt;}"
   escaped="${escaped//>/&gt;}"
