@@ -48,22 +48,32 @@ function normalizeLinks(links) {
   return out;
 }
 
+function isUploadUrl(value) {
+  return /^\/uploads\/[a-f0-9-]{36}\.(?:png|jpe?g|webp|gif)$/i.test(value);
+}
+
+function normalizeMediaUrl(value) {
+  const url = cut(value, 2000).trim();
+  if (isHttpUrl(url) || isUploadUrl(url)) return url;
+  return '';
+}
+
 function normalizeMedia(media) {
   if (!Array.isArray(media)) return [];
   const out = [];
   for (const item of media) {
     if (out.length >= LIMITS.media) break;
     if (!item || typeof item !== 'object') continue;
-    const url = cut(item.url, 2000).trim();
-    const previewUrl = cut(item.previewUrl, 2000).trim();
-    const posterUrl = cut(item.posterUrl, 2000).trim();
-    if (!isHttpUrl(url) && !isHttpUrl(previewUrl) && !isHttpUrl(posterUrl)) continue;
+    const url = normalizeMediaUrl(item.url);
+    const previewUrl = normalizeMediaUrl(item.previewUrl);
+    const posterUrl = normalizeMediaUrl(item.posterUrl);
+    if (!url && !previewUrl && !posterUrl) continue;
     const type = cut(item.type, 50).trim().toLowerCase();
     out.push({
       type: ['image', 'video', 'gif'].includes(type) ? type : 'image',
-      url: isHttpUrl(url) ? url : '',
-      previewUrl: isHttpUrl(previewUrl) ? previewUrl : '',
-      posterUrl: isHttpUrl(posterUrl) ? posterUrl : '',
+      url,
+      previewUrl,
+      posterUrl,
       alt: cut(item.alt, LIMITS.mediaText),
       caption: cut(item.caption, LIMITS.mediaText),
       width: clampNumber(item.width, 0, 20000),
@@ -156,17 +166,35 @@ export function validateCapture(raw) {
   }
   const source = raw.source;
   if (!source || typeof source !== 'object') return fail('invalid_source', '缺少 source');
-  if (source.platform !== 'x') return fail('unsupported_platform', '只接受 X 内容');
-  if (source.type !== 'tweet' && source.type !== 'article') {
+  const isManual = source.platform === 'manual';
+  if (!isManual && source.platform !== 'x') {
+    return fail('unsupported_platform', '只接受 X 内容或手动笔记');
+  }
+  if (isManual) {
+    if (source.type !== 'note') {
+      return fail('invalid_source_type', '手动内容的 source.type 必须是 note');
+    }
+  } else if (source.type !== 'tweet' && source.type !== 'article') {
     return fail('invalid_source_type', 'source.type 必须是 tweet 或 article');
   }
   const sourceUrl = asString(source.url).trim();
-  if (!isHttpUrl(sourceUrl)) return fail('invalid_source_url', 'source.url 必须是 http/https 地址');
+  if (isManual) {
+    if (sourceUrl && !isHttpUrl(sourceUrl)) {
+      return fail('invalid_source_url', 'source.url 必须是 http/https 地址');
+    }
+  } else if (!isHttpUrl(sourceUrl)) {
+    return fail('invalid_source_url', 'source.url 必须是 http/https 地址');
+  }
   const content = raw.content;
   if (!content || typeof content !== 'object') return fail('invalid_content', '缺少 content');
   const rawText = asString(content.text);
-  if (!rawText.trim()) return fail('empty_text', 'content.text 不能为空');
+  if (!isManual && !rawText.trim()) return fail('empty_text', 'content.text 不能为空');
   const text = rawText.slice(0, LIMITS.text);
+  const links = normalizeLinks(raw.links);
+  const media = normalizeMedia(raw.media);
+  if (isManual && !text.trim() && !links.length && !media.length) {
+    return fail('empty_content', '至少需要文字、链接或图片中的一项');
+  }
 
   const capture = {
     schema: 'xtr.capture/1',
@@ -174,7 +202,7 @@ export function validateCapture(raw) {
     capturedAt,
     processingMode: PROCESSING_MODES.has(raw.processingMode) ? raw.processingMode : null,
     source: {
-      platform: 'x',
+      platform: isManual ? 'manual' : 'x',
       type: source.type,
       url: sourceUrl,
       author: normalizeAuthor(source.author),
@@ -188,9 +216,9 @@ export function validateCapture(raw) {
       text,
       truncated: Boolean(content.truncated) || rawText.length > LIMITS.text
     },
-    links: normalizeLinks(raw.links),
+    links,
     quoted: normalizeQuoted(raw.quoted),
-    media: normalizeMedia(raw.media),
+    media,
     thread: normalizeThread(raw.thread),
     client: raw.client && typeof raw.client === 'object'
       ? { name: cut(raw.client.name, 100), version: cut(raw.client.version, 100) }

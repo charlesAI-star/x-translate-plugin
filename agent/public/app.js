@@ -107,6 +107,14 @@
     }
   }
 
+  function isUploadUrl(value) {
+    return /^\/uploads\/[a-f0-9-]{36}\.(?:png|jpe?g|webp|gif)$/i.test(String(value || ''));
+  }
+
+  function isMediaUrl(value) {
+    return isHttpUrl(value) || isUploadUrl(value);
+  }
+
   function fmtDate(value, withTime = true) {
     if (!value) return '';
     const date = new Date(value);
@@ -538,7 +546,7 @@
       { class: 'empty' },
       el('h3', { text: '知识库还是空的' }),
       el('p', {
-        text: '在 X 上使用插件的「超级复制」按钮，内容会自动发送到本地 agent。可以先只保存，也可以立刻整理分析。'
+        text: '在 X 上使用插件的「超级复制」按钮，内容会自动发送到本地 agent；也可以打开 /capture 粘贴文字、图片和链接。'
       })
     );
   }
@@ -571,6 +579,7 @@
       );
     }
     if (entry.category_source === 'manual') top.append(badge('手动分类', 'manual'));
+    if (entry.source?.type === 'note') top.append(badge('手动笔记', 'mode'));
     top.append(badge(MODE_LABELS[entry.processing_mode] || entry.processing_mode, 'mode'));
     card.append(top);
 
@@ -634,11 +643,11 @@
       const poster = item.posterUrl || item.previewUrl;
       const direct = item.url && item.url !== poster ? item.url : '';
       const fallback = direct || poster;
-      if (!isHttpUrl(fallback)) continue;
+      if (!isMediaUrl(fallback)) continue;
       const figure = el('figure');
       if (item.type === 'video' && direct) {
         const video = el('video', { controls: true, preload: 'metadata', src: direct });
-        if (isHttpUrl(poster)) video.setAttribute('poster', poster);
+        if (isMediaUrl(poster)) video.setAttribute('poster', poster);
         figure.append(video);
       } else {
         figure.append(
@@ -692,6 +701,7 @@
       );
     }
     if (entry.category_source === 'manual') badges.append(badge('手动分类', 'manual'));
+    if (entry.source?.type === 'note') badges.append(badge('手动笔记', 'mode'));
     badges.append(badge(MODE_LABELS[entry.processing_mode] || entry.processing_mode, 'mode'));
     if (entry.deleted_at) badges.append(badge('已删除', 'status-failed'));
 
@@ -707,7 +717,7 @@
           href: entry.source.url,
           target: '_blank',
           rel: 'noopener noreferrer',
-          text: '打开原帖'
+          text: entry.source?.type === 'note' ? '打开原文' : '打开原帖'
         })
       );
     }
@@ -808,7 +818,7 @@
           href: entry.source.url,
           target: '_blank',
           rel: 'noopener noreferrer',
-          text: '查看原帖'
+          text: entry.source?.type === 'note' ? '打开原文' : '查看原帖'
         })
       );
     }
@@ -2284,6 +2294,63 @@
     }
   }
 
+  async function refreshPasswordSettings() {
+    const stateNode = $('#settings-password-state');
+    const clearButton = $('#btn-clear-password');
+    try {
+      const data = await api('/api/settings');
+      if (stateNode) stateNode.textContent = data.passwordConfigured ? '已设置' : '未设置';
+      if (clearButton) clearButton.disabled = !data.passwordConfigured;
+    } catch {
+      if (stateNode) stateNode.textContent = '无法读取';
+    }
+  }
+
+  async function saveRemotePassword() {
+    const passwordInput = $('#settings-password');
+    const confirmInput = $('#settings-password-confirm');
+    const password = passwordInput?.value || '';
+    const confirm = confirmInput?.value || '';
+    if (password.length < 8) {
+      toast('密码至少需要 8 位');
+      passwordInput?.focus();
+      return;
+    }
+    if (password !== confirm) {
+      toast('两次输入的密码不一致');
+      confirmInput?.focus();
+      return;
+    }
+    const button = $('#btn-save-password');
+    if (button) button.disabled = true;
+    try {
+      await api('/api/settings/password', { method: 'POST', body: { password, confirm } });
+      if (passwordInput) passwordInput.value = '';
+      if (confirmInput) confirmInput.value = '';
+      toast('远程访问密码已设置');
+      await refreshPasswordSettings();
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function clearRemotePassword() {
+    if (!window.confirm('清除后，其他设备将无法再用密码登录（Token 仍可使用）。确定清除？')) return;
+    const button = $('#btn-clear-password');
+    if (button) button.disabled = true;
+    try {
+      await api('/api/settings/password', { method: 'POST', body: { clear: true } });
+      toast('远程访问密码已清除');
+      await refreshPasswordSettings();
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   /* Event wiring */
 
   function bindEvents() {
@@ -2365,9 +2432,14 @@
       $('#settings-token').value = state.token;
       updateEndpoint();
       $('#settings-status').textContent = '未检查';
+      $('#settings-password').value = '';
+      $('#settings-password-confirm').value = '';
+      refreshPasswordSettings().catch(() => {});
       openDialog($('#settings-dialog'));
     });
     $('#btn-test')?.addEventListener('click', () => checkConnection());
+    $('#btn-save-password')?.addEventListener('click', () => saveRemotePassword());
+    $('#btn-clear-password')?.addEventListener('click', () => clearRemotePassword());
     $('#btn-copy-endpoint')?.addEventListener('click', async () => {
       const value = $('#settings-endpoint')?.value || '';
       try {
@@ -2405,7 +2477,7 @@
 
     for (const dialog of $$('dialog')) {
       dialog.addEventListener('click', (event) => {
-        if (event.target === dialog && !dialog.classList.contains('drawer')) closeDialog(dialog);
+        if (event.target === dialog) closeDialog(dialog);
       });
       dialog.addEventListener('close', () => {
         if (dialog.id === 'entry-dialog') {

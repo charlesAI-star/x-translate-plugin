@@ -14,13 +14,15 @@ process.env.KB_PORT = '0';
 process.env.KB_HOST = '127.0.0.1';
 process.env.KB_TOKEN = 'test-token';
 process.env.KB_DATA_DIR = path.join(TMP, 'data');
+process.env.KB_CONFIG = path.join(TMP, 'config.json');
 process.env.KB_LLM_PROVIDER = 'mock';
 process.env.KB_WEEKLY_ENABLED = '0';
 
 const { startServer } = await import('../server.js');
 const { setMockHandler } = await import('../lib/llm.js');
 const store = await import('../lib/store.js');
-const { closeDb } = await import('../lib/db.js');
+const { closeDb, getDb } = await import('../lib/db.js');
+const { uploadsDir } = await import('../lib/config.js');
 
 let server;
 let base = '';
@@ -149,6 +151,26 @@ function capture(id, text, processingMode) {
   };
 }
 
+function manualCapture(id, overrides = {}) {
+  return {
+    schema: 'xtr.capture/1',
+    id,
+    capturedAt: new Date().toISOString(),
+    processingMode: 'save',
+    source: {
+      platform: 'manual',
+      type: 'note',
+      url: '',
+      author: null
+    },
+    content: { title: '手动笔记', text: '这是一条手动粘贴的笔记。' },
+    links: [],
+    media: [],
+    client: { name: 'capture-test', version: '1' },
+    ...overrides
+  };
+}
+
 async function api(pathname, { method = 'GET', body, auth = true } = {}) {
   const headers = {};
   if (auth) headers.Authorization = 'Bearer test-token';
@@ -183,6 +205,11 @@ async function waitStatus(id, statuses) {
     const value = await entry(id);
     return statuses.includes(value.status) ? value : null;
   });
+}
+
+async function purgeEntry(id) {
+  await api(`/api/entries/${encodeURIComponent(id)}`, { method: 'PATCH', body: { deleted: true } });
+  return api(`/api/entries/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 async function runWeeklyToCompletion() {
@@ -223,6 +250,221 @@ test('serves the web UI', async () => {
   const html = await page.text();
   assert.match(html, /X 知识库/);
   assert.match(html, /app\.js/);
+});
+
+test('serves the public capture page and its assets', async () => {
+  const page = await fetch(`${base}/capture`);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /快速收藏/);
+  assert.match(html, /capture\.js/);
+  assert.match(html, /capture\.css/);
+  assert.match(html, /style\.css/);
+  const policy = page.headers.get('content-security-policy') || '';
+  assert.match(policy, /img-src[^;]*blob:/);
+
+  const script = await fetch(`${base}/capture.js`);
+  assert.equal(script.status, 200);
+  assert.match(script.headers.get('content-type') || '', /javascript/);
+  assert.equal((await fetch(`${base}/capture.css`)).status, 200);
+});
+
+test('manual notes accept text, links and images but reject empty content', async () => {
+  const empty = await api('/ingest', {
+    method: 'POST',
+    body: manualCapture('manual:empty:1', { content: { title: '只有标题', text: '' } })
+  });
+  assert.equal(empty.status, 400);
+  assert.equal(empty.data.error.code, 'empty_content');
+
+  const badSource = await api('/ingest', {
+    method: 'POST',
+    body: manualCapture('manual:bad-source:1', {
+      source: { platform: 'manual', type: 'note', url: 'ftp://example.com/a', author: null }
+    })
+  });
+  assert.equal(badSource.status, 400);
+  assert.equal(badSource.data.error.code, 'invalid_source_url');
+
+  const xWithoutText = await api('/ingest', {
+    method: 'POST',
+    body: capture('x:tweet:empty-text', '', 'save')
+  });
+  assert.equal(xWithoutText.status, 400);
+  assert.equal(xWithoutText.data.error.code, 'empty_text');
+
+  const linkOnly = await api('/ingest', {
+    method: 'POST',
+    body: manualCapture('manual:link-only:1', {
+      content: { title: null, text: '' },
+      links: [{ url: 'https://example.com/only-link', text: '示例' }]
+    })
+  });
+  assert.equal(linkOnly.status, 202);
+
+  const imageOnly = await api('/ingest', {
+    method: 'POST',
+    body: manualCapture('manual:image-only:1', {
+      content: { title: null, text: '' },
+      media: [{ type: 'image', url: 'https://example.com/only-image.png', alt: '远程图片' }]
+    })
+  });
+  assert.equal(imageOnly.status, 202);
+
+  await purgeEntry('manual:link-only:1');
+  await purgeEntry('manual:image-only:1');
+});
+
+test('uploads are stored locally and purged with their entry', async () => {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const unauthorized = await fetch(`${base}/api/uploads`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/png' },
+    body: png
+  });
+  assert.equal(unauthorized.status, 401);
+
+  const wrongType = await fetch(`${base}/api/uploads`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-token', 'Content-Type': 'text/plain' },
+    body: 'not an image'
+  });
+  assert.equal(wrongType.status, 415);
+
+  const uploaded = await fetch(`${base}/api/uploads`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test-token', 'Content-Type': 'image/png' },
+    body: png
+  });
+  assert.equal(uploaded.status, 201);
+  const uploadBody = await uploaded.json();
+  assert.equal(uploadBody.ok, true);
+  assert.match(uploadBody.upload.url, /^\/uploads\/[a-f0-9-]{36}\.png$/);
+
+  const served = await fetch(base + uploadBody.upload.url);
+  assert.equal(served.status, 200);
+  assert.match(served.headers.get('content-type') || '', /image\/png/);
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), png);
+
+  const result = await api('/ingest', {
+    method: 'POST',
+    body: manualCapture('manual:upload:1', {
+      content: { title: '带图片的手动笔记', text: '一张截图和两个链接。' },
+      links: [{ url: 'https://example.com/article', text: '文章' }],
+      media: [{ type: 'image', url: uploadBody.upload.url, alt: '截图' }]
+    })
+  });
+  assert.equal(result.status, 202);
+  assert.equal(result.data.status, 'saved');
+
+  const saved = await entry('manual:upload:1');
+  assert.equal(saved.source.type, 'note');
+  assert.equal(saved.source.url, '');
+  assert.equal(saved.media[0].url, uploadBody.upload.url);
+  assert.equal(saved.links[0].url, 'https://example.com/article');
+
+  const db = getDb();
+  const row = db.prepare('SELECT entry_id, file_name FROM uploads WHERE id = ?').get(uploadBody.upload.id);
+  assert.equal(row.entry_id, 'manual:upload:1');
+  const file = path.join(uploadsDir(), row.file_name);
+  assert.equal(fs.existsSync(file), true);
+
+  await api('/api/entries/manual%3Aupload%3A1', { method: 'PATCH', body: { deleted: true } });
+  const purged = await api('/api/entries/manual%3Aupload%3A1', { method: 'DELETE' });
+  assert.equal(purged.status, 200);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(db.prepare('SELECT id FROM uploads WHERE id = ?').get(uploadBody.upload.id), undefined);
+});
+
+test('password sessions coexist with token auth and are revoked on change', async () => {
+  const before = await api('/api/auth/session', { auth: false });
+  assert.equal(before.status, 200);
+  assert.equal(before.data.authenticated, false);
+  assert.equal(before.data.passwordConfigured, false);
+
+  const setPassword = await api('/api/settings/password', {
+    method: 'POST',
+    body: { password: 'test-password-1', confirm: 'test-password-1' }
+  });
+  assert.equal(setPassword.status, 200);
+  assert.equal(setPassword.data.passwordConfigured, true);
+
+  const health = await api('/health', { auth: false });
+  assert.equal(health.data.authRequired, true);
+  assert.equal((await api('/api/status', { auth: false })).status, 401);
+
+  const wrong = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'wrong-password' })
+  });
+  assert.equal(wrong.status, 401);
+
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'test-password-1' })
+  });
+  assert.equal(login.status, 200);
+  const setCookie = login.headers.get('set-cookie') || '';
+  assert.match(setCookie, /kb_session=/);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Lax/);
+  const cookie = setCookie.split(';')[0];
+
+  const session = await fetch(`${base}/api/auth/session`, { headers: { Cookie: cookie } });
+  const sessionBody = await session.json();
+  assert.equal(sessionBody.authenticated, true);
+  assert.equal(sessionBody.method, 'password');
+
+  const status = await fetch(`${base}/api/status`, { headers: { Cookie: cookie } });
+  assert.equal(status.status, 200);
+
+  const ingest = await fetch(`${base}/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify(manualCapture('manual:password:1'))
+  });
+  assert.equal(ingest.status, 202);
+
+  const forbidden = await fetch(`${base}/api/settings/password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ password: 'test-password-2', confirm: 'test-password-2' })
+  });
+  assert.equal(forbidden.status, 403);
+
+  const logout = await fetch(`${base}/api/auth/logout`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: '{}'
+  });
+  assert.equal(logout.status, 200);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: cookie } })).status, 401);
+
+  const secondLogin = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'test-password-1' })
+  });
+  const secondCookie = (secondLogin.headers.get('set-cookie') || '').split(';')[0];
+
+  const cleared = await api('/api/settings/password', { method: 'POST', body: { clear: true } });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.data.passwordConfigured, false);
+  assert.equal((await fetch(`${base}/api/status`, { headers: { Cookie: secondCookie } })).status, 401);
+
+  const loginAfterClear = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'test-password-1' })
+  });
+  assert.equal(loginAfterClear.status, 400);
+  assert.equal((await api('/api/status')).status, 200);
+  await purgeEntry('manual:password:1');
 });
 
 test('rejects unauthorized, wrong content type and oversized bodies', async () => {

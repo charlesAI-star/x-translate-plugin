@@ -1,15 +1,34 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   PUBLIC_DIR,
   isLoopbackHost,
-  loadConfig
+  loadConfig,
+  updateConfigFile,
+  uploadsDir
 } from './lib/config.js';
 import { getDb } from './lib/db.js';
 import { ingestCapture } from './lib/ingest.js';
 import * as store from './lib/store.js';
+import {
+  authMethod,
+  clearSessionCookie,
+  cleanupSessions,
+  createSession,
+  deleteAllSessions,
+  deleteSession,
+  hashPassword,
+  isSecureRequest,
+  isSessionAuthorized,
+  isTokenAuthorized,
+  sessionTokenFromRequest,
+  setSessionCookie,
+  validatePassword,
+  verifyPassword
+} from './lib/auth.js';
 import { checkLlm } from './lib/llm.js';
 import {
   renderEntryForApi,
@@ -33,6 +52,21 @@ import {
 const VERSION = '0.1.0';
 const MAX_INGEST_BYTES = 2 * 1024 * 1024;
 const MAX_API_BYTES = 1024 * 1024;
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const UPLOAD_MIME_TYPES = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif'
+};
+const UPLOAD_EXT_MIME = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif'
+};
+const UPLOAD_FILE_RE = /^\/uploads\/([a-f0-9-]{36}\.(?:png|jpe?g|webp|gif))$/i;
 
 class HttpError extends Error {
   constructor(status, code, message) {
@@ -47,7 +81,7 @@ function securityHeaders(res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' https: data:; media-src 'self' https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
+    "default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
   );
 }
 
@@ -67,10 +101,21 @@ function sendOk(res, data = {}, status = 200) {
   sendJson(res, status, { ok: true, ...data });
 }
 
+function isDirectLocal(req) {
+  if (!isLoopbackAddress(clientIp(req))) return false;
+  return !String(req.headers['x-forwarded-for'] || '').trim();
+}
+
 function authorized(req) {
-  const token = String(loadConfig().token || '');
-  if (!token) return true;
-  return String(req.headers.authorization || '') === `Bearer ${token}`;
+  if (isTokenAuthorized(req) || isSessionAuthorized(req)) return true;
+  const config = loadConfig();
+  // 配置了 token 时，本机请求也必须带 token；只有密码或完全无鉴权时放行本机直连。
+  return !config.token && isDirectLocal(req);
+}
+
+function canManageSettings(req) {
+  if (isTokenAuthorized(req)) return true;
+  return !loadConfig().token && isDirectLocal(req);
 }
 
 function normalizeIp(value) {
@@ -150,6 +195,29 @@ function assertRateLimit(ip) {
   }
 }
 
+const loginBuckets = new Map();
+function assertLoginRateLimit(ip) {
+  const now = Date.now();
+  let bucket = loginBuckets.get(ip);
+  if (!bucket || now - bucket.start >= 15 * 60_000) {
+    bucket = { start: now, count: 0 };
+    loginBuckets.set(ip, bucket);
+  }
+  bucket.count += 1;
+  if (loginBuckets.size > 2000) {
+    for (const [key, value] of loginBuckets) {
+      if (now - value.start >= 30 * 60_000) loginBuckets.delete(key);
+    }
+  }
+  if (bucket.count > 10) {
+    throw new HttpError(429, 'login_rate_limited', '尝试次数过多，请 15 分钟后再试');
+  }
+}
+
+function clearLoginBucket(ip) {
+  loginBuckets.delete(ip);
+}
+
 function requireJsonRequest(req) {
   const contentType = String(req.headers['content-type'] || '').toLowerCase();
   if (!contentType.includes('application/json')) {
@@ -197,6 +265,36 @@ async function readJson(req, limit = MAX_API_BYTES) {
   }
 }
 
+function readBuffer(req, limit) {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(declared) && declared > limit) {
+      reject(new HttpError(413, 'too_large', '请求体超过大小限制'));
+      return;
+    }
+    let size = 0;
+    const chunks = [];
+    let failed = false;
+    req.on('data', (chunk) => {
+      if (failed) return;
+      size += chunk.length;
+      if (size > limit) {
+        failed = true;
+        req.pause();
+        reject(new HttpError(413, 'too_large', '请求体超过大小限制'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!failed) resolve(Buffer.concat(chunks));
+    });
+    req.on('error', (err) => {
+      if (!failed) reject(err);
+    });
+  });
+}
+
 function entryIdFromPath(value) {
   try {
     return decodeURIComponent(value);
@@ -223,7 +321,11 @@ function serveStatic(req, res, pathname) {
     '/': 'index.html',
     '/index.html': 'index.html',
     '/app.js': 'app.js',
-    '/style.css': 'style.css'
+    '/style.css': 'style.css',
+    '/capture': 'capture.html',
+    '/capture.html': 'capture.html',
+    '/capture.js': 'capture.js',
+    '/capture.css': 'capture.css'
   };
   const rel = map[pathname];
   if (!rel) return false;
@@ -245,7 +347,7 @@ async function handleHealth(req, res) {
     service: config.serviceName || 'x-knowledge-agent',
     version: VERSION,
     schema: 'xtr.capture/1',
-    authRequired: Boolean(config.token),
+    authRequired: Boolean(config.token || config.auth.passwordHash),
     llm: llm.ok ? 'ok' : 'unavailable',
     queue: { queued: queue.queued, running: queue.running }
   });
@@ -272,6 +374,122 @@ async function handleIngest(req, res) {
     processingMode: result.processingMode,
     message: result.message
   }, status);
+}
+
+async function handleAuthSession(req, res) {
+  const method = authMethod(req) || (authorized(req) ? 'local' : '');
+  sendOk(res, {
+    authenticated: Boolean(method),
+    method: method || null,
+    passwordConfigured: Boolean(loadConfig().auth.passwordHash)
+  });
+}
+
+async function handleLogin(req, res) {
+  requireJsonRequest(req);
+  const config = loadConfig();
+  if (!config.auth.passwordHash) {
+    throw new HttpError(400, 'password_not_set', '本机还没有设置远程访问密码');
+  }
+  const ip = clientIp(req);
+  assertLoginRateLimit(ip);
+  const body = await readJson(req);
+  const password = String(body.password ?? '');
+  if (!password || !verifyPassword(password, config.auth.passwordHash)) {
+    throw new HttpError(401, 'invalid_password', '密码不正确');
+  }
+  clearLoginBucket(ip);
+  const { token, expiresAt } = createSession(req.headers['user-agent']);
+  setSessionCookie(res, token, expiresAt, isSecureRequest(req));
+  sendOk(res, {
+    authenticated: true,
+    method: 'password',
+    expiresAt: expiresAt.toISOString()
+  });
+}
+
+async function handleLogout(req, res) {
+  deleteSession(sessionTokenFromRequest(req));
+  clearSessionCookie(res);
+  sendOk(res, { authenticated: false });
+}
+
+async function handleGetSettings(req, res) {
+  const config = loadConfig();
+  sendOk(res, {
+    passwordConfigured: Boolean(config.auth.passwordHash),
+    sessionDays: config.auth.sessionDays,
+    tokenConfigured: Boolean(config.token)
+  });
+}
+
+async function handleSetPassword(req, res) {
+  requireJsonRequest(req);
+  if (!canManageSettings(req)) {
+    throw new HttpError(403, 'forbidden', '只有在本机或使用 token 时才能修改密码');
+  }
+  const body = await readJson(req);
+  const nextPassword = body.password === undefined ? '' : String(body.password);
+  const clear = body.clear === true || nextPassword === '';
+  if (!clear) {
+    const check = validatePassword(nextPassword);
+    if (!check.ok) throw new HttpError(400, 'weak_password', check.error);
+    if (body.confirm !== undefined && String(body.confirm) !== nextPassword) {
+      throw new HttpError(400, 'password_mismatch', '两次输入的密码不一致');
+    }
+  }
+  const updated = updateConfigFile((raw) => {
+    const auth = raw.auth && typeof raw.auth === 'object' && !Array.isArray(raw.auth) ? raw.auth : {};
+    auth.passwordHash = clear ? '' : hashPassword(nextPassword);
+    raw.auth = auth;
+    return raw;
+  });
+  deleteAllSessions();
+  clearSessionCookie(res);
+  sendOk(res, { passwordConfigured: Boolean(updated.auth.passwordHash) });
+}
+
+async function handleUpload(req, res) {
+  if (!authorized(req)) throw new HttpError(401, 'unauthorized', '需要有效的 Token 或密码登录');
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ext = UPLOAD_MIME_TYPES[mime];
+  if (!ext) throw new HttpError(415, 'unsupported_media_type', '只支持 PNG、JPEG、WebP、GIF 图片');
+  const buffer = await readBuffer(req, MAX_UPLOAD_BYTES);
+  if (!buffer.length) throw new HttpError(400, 'empty_file', '图片内容为空');
+  const id = randomUUID();
+  const fileName = `${id}.${ext}`;
+  const dir = uploadsDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const filePath = path.join(dir, fileName);
+  fs.writeFileSync(filePath, buffer);
+  try {
+    store.createUpload({ id, fileName, mime, size: buffer.length });
+  } catch (err) {
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch {}
+    throw err;
+  }
+  sendOk(res, {
+    upload: { id, url: `/uploads/${fileName}`, mime, size: buffer.length }
+  }, 201);
+}
+
+async function handleUploadFile(req, res, pathname) {
+  const match = pathname.match(UPLOAD_FILE_RE);
+  if (!match) throw new HttpError(404, 'not_found', '未找到');
+  const fileName = match[1].toLowerCase();
+  const dir = uploadsDir();
+  const file = path.join(dir, fileName);
+  if (!file.startsWith(`${dir}${path.sep}`) || !fs.existsSync(file)) {
+    throw new HttpError(404, 'not_found', '未找到');
+  }
+  const ext = fileName.split('.').pop();
+  securityHeaders(res);
+  res.setHeader('Content-Type', UPLOAD_EXT_MIME[ext] || 'application/octet-stream');
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.statusCode = 200;
+  fs.createReadStream(file).pipe(res);
 }
 
 async function handleStatus(req, res) {
@@ -606,16 +824,23 @@ async function route(req, res) {
   const pathname = url.pathname;
   const method = req.method || 'GET';
 
+  if (method === 'GET' && pathname.startsWith('/uploads/')) return handleUploadFile(req, res, pathname);
   if (method === 'GET' && pathname === '/health') return handleHealth(req, res);
   if (method === 'POST' && pathname === '/ingest') return handleIngest(req, res);
+  if (method === 'POST' && pathname === '/api/auth/login') return handleLogin(req, res);
+  if (method === 'GET' && pathname === '/api/auth/session') return handleAuthSession(req, res);
+  if (method === 'POST' && pathname === '/api/auth/logout') return handleLogout(req, res);
 
   if (pathname.startsWith('/api/') && !authorized(req)) {
-    throw new HttpError(401, 'unauthorized', '需要有效的 Token');
+    throw new HttpError(401, 'unauthorized', '需要有效的 Token 或密码登录');
   }
+  if (method === 'POST' && pathname === '/api/uploads') return handleUpload(req, res);
   if (pathname.startsWith('/api/') && (method === 'POST' || method === 'PATCH')) {
     requireJsonRequest(req);
   }
 
+  if (method === 'GET' && pathname === '/api/settings') return handleGetSettings(req, res);
+  if (method === 'POST' && pathname === '/api/settings/password') return handleSetPassword(req, res);
   if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res);
   if (method === 'GET' && pathname === '/api/activity') return handleActivity(req, res, url);
   if (method === 'GET' && pathname === '/api/entries') return handleListEntries(req, res, url);
@@ -694,10 +919,17 @@ async function handler(req, res) {
 
 export function startServer() {
   const config = loadConfig();
-  if (!isLoopbackHost(config.host) && !config.token) {
-    throw new Error('监听非回环地址时必须配置 token');
+  if (!isLoopbackHost(config.host) && !config.token && !config.auth.passwordHash) {
+    throw new Error('监听非回环地址时必须配置 token 或远程访问密码');
   }
   getDb();
+  cleanupSessions();
+  store.cleanupOrphanUploads();
+  const cleanupTimer = setInterval(() => {
+    cleanupSessions();
+    store.cleanupOrphanUploads();
+  }, 6 * 60 * 60 * 1000);
+  cleanupTimer.unref();
   const interrupted = store.markInterruptedWeeklyRuns();
   if (interrupted) console.warn(`[agent] 已将 ${interrupted} 个未完成的周任务标记为中断，可手动恢复`);
   const llm = checkLlm({ force: true });

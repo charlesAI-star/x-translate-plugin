@@ -3,6 +3,7 @@ import { getDb, tx } from './db.js';
 import { capturesDir, loadConfig } from './config.js';
 import { validateCapture } from './capture-schema.js';
 import {
+  attachUploads,
   createEntryFromCapture,
   prepareEntryForRetry,
   upgradeEntryMode
@@ -32,6 +33,17 @@ function duplicateResult(id, mode, upgraded) {
   };
 }
 
+function uploadIdsFromCapture(capture) {
+  const ids = new Set();
+  for (const item of Array.isArray(capture.media) ? capture.media : []) {
+    for (const value of [item.url, item.previewUrl, item.posterUrl]) {
+      const match = String(value || '').match(/^\/uploads\/([a-f0-9-]{36})\.(?:png|jpe?g|webp|gif)$/i);
+      if (match) ids.add(match[1]);
+    }
+  }
+  return [...ids];
+}
+
 function syncSavedEntry(id) {
   try {
     syncEntryMarkdown(id);
@@ -53,6 +65,7 @@ export function ingestCapture(raw) {
     const entry = db.prepare('SELECT id, status, processing_mode FROM entries WHERE id = ?').get(capture.id);
     if (!entry) {
       createEntryFromCapture(capture, mode);
+      attachUploads(capture.id, uploadIdsFromCapture(capture));
       if (mode === 'save') syncSavedEntry(capture.id);
       else enqueue(capture.id);
       return duplicateResult(capture.id, mode, true);
@@ -112,6 +125,7 @@ export function ingestCapture(raw) {
     if (Number(result.changes) > 0) {
       inserted = true;
       createEntryFromCapture(capture, mode);
+      attachUploads(capture.id, uploadIdsFromCapture(capture));
     }
   });
 

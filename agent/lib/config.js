@@ -16,6 +16,10 @@ const BUILTIN_DEFAULTS = {
     trustProxy: false,
     rateLimitPerMinute: 120
   },
+  auth: {
+    passwordHash: '',
+    sessionDays: 30
+  },
   llm: {
     provider: 'claude-cli',
     command: 'claude',
@@ -143,6 +147,11 @@ export function loadConfig() {
     trustProxy: security.trustProxy === true || /^(1|true|yes|on)$/i.test(String(security.trustProxy ?? '').trim()),
     rateLimitPerMinute: Math.min(100000, Math.max(0, Number(security.rateLimitPerMinute) || 0))
   };
+  const auth = isPlainObject(config.auth) ? config.auth : {};
+  config.auth = {
+    passwordHash: typeof auth.passwordHash === 'string' ? auth.passwordHash.trim() : '',
+    sessionDays: Math.min(365, Math.max(1, Number(auth.sessionDays) || 30))
+  };
   const categoryChangeRatio = Number(config.weekly.maxCategoryChangesRatio);
   config.weekly.maxCategoryChangesRatio = Number.isFinite(categoryChangeRatio)
     ? Math.min(1, Math.max(0, categoryChangeRatio))
@@ -162,12 +171,35 @@ export function resetConfigCache() {
   cached = null;
 }
 
+export function updateConfigFile(updater) {
+  const file = configPath();
+  let raw = {};
+  if (fs.existsSync(file)) {
+    try {
+      raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      throw new Error(`无法解析配置文件 ${file}: ${err.message}`);
+    }
+  }
+  const next = updater(raw) || raw;
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, file);
+  resetConfigCache();
+  return loadConfig();
+}
+
 export function dataDir(config = loadConfig()) {
   return config.dataDir ? path.resolve(config.dataDir) : path.join(AGENT_ROOT, 'data');
 }
 
 export function capturesDir(config = loadConfig()) {
   return path.join(dataDir(config), 'captures');
+}
+
+export function uploadsDir(config = loadConfig()) {
+  return path.join(dataDir(config), 'uploads');
 }
 
 export function libraryDir(config = loadConfig()) {
@@ -179,7 +211,7 @@ export function reportsDir(config = loadConfig()) {
 }
 
 export function ensureDirs(config = loadConfig()) {
-  for (const dir of [dataDir(config), capturesDir(config), libraryDir(config), reportsDir(config)]) {
+  for (const dir of [dataDir(config), capturesDir(config), uploadsDir(config), libraryDir(config), reportsDir(config)]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 }

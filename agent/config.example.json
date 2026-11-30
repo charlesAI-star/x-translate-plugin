@@ -8,6 +8,10 @@
     "trustProxy": false,
     "rateLimitPerMinute": 120
   },
+  "auth": {
+    "passwordHash": "",
+    "sessionDays": 30
+  },
   "llm": {
     "provider": "claude-cli",
     "command": "claude",

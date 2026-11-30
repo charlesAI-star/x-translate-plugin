@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex, nofollow">
+  <title>快速收藏 · 个人知识库</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/capture.css">
+</head>
+<body class="capture-body">
+  <div class="capture-shell">
+    <header class="capture-header">
+      <div class="capture-brand">
+        <span class="capture-mark" aria-hidden="true">知</span>
+        <div>
+          <h1>快速收藏</h1>
+          <p>粘贴文字、图片或链接，保存到本机知识库</p>
+        </div>
+      </div>
+      <div class="capture-auth">
+        <span id="auth-badge" class="badge hidden"></span>
+        <button id="logout-btn" class="btn btn-sm btn-ghost hidden" type="button">退出</button>
+      </div>
+    </header>
+
+    <section id="login-view" class="capture-card capture-login hidden" aria-labelledby="login-title">
+      <h2 id="login-title">输入访问密码</h2>
+      <p id="login-hint" class="muted small">登录后即可把内容保存到家里的知识库。</p>
+      <form id="login-form" class="capture-form" novalidate>
+        <label class="field">
+          <span>密码</span>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="远程访问密码">
+        </label>
+        <button class="btn btn-primary btn-block" type="submit" id="login-submit">登录</button>
+      </form>
+      <p id="login-error" class="capture-error hidden" role="alert"></p>
+      <div class="capture-token-login">
+        <button id="token-toggle" class="capture-linkish" type="button">改用 Token 登录</button>
+        <form id="token-form" class="capture-form hidden" novalidate>
+          <label class="field">
+            <span>Token</span>
+            <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 agent token">
+          </label>
+          <button class="btn btn-block" type="submit">使用 Token</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="editor-view" class="capture-card hidden" aria-label="保存内容">
+      <form id="capture-form" class="capture-form" novalidate>
+        <label class="field">
+          <span>标题（可选）</span>
+          <input id="capture-title" type="text" maxlength="1000" placeholder="给这条内容起个名字">
+        </label>
+
+        <label class="field">
+          <span>内容</span>
+          <textarea id="capture-text" rows="9" placeholder="粘贴文字、链接，或直接粘贴一张图片……"></textarea>
+        </label>
+
+        <div class="capture-toolbar">
+          <label class="btn btn-sm" for="image-file">添加图片</label>
+          <input id="image-file" class="hidden" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
+          <button id="add-link-toggle" class="btn btn-sm" type="button">添加链接</button>
+          <span class="capture-toolbar-spacer"></span>
+          <span id="upload-status" class="muted small" role="status"></span>
+        </div>
+
+        <div id="add-link-row" class="capture-inline-form hidden">
+          <input id="link-input" type="url" inputmode="url" placeholder="https://example.com/article">
+          <button id="add-link-btn" class="btn btn-sm" type="button">添加</button>
+        </div>
+
+        <div id="media-section" class="capture-section hidden">
+          <div class="capture-section-head">
+            <span>图片</span>
+            <span id="media-count" class="muted small"></span>
+          </div>
+          <div id="media-grid" class="capture-media-grid"></div>
+          <p class="muted small capture-section-hint">图片会上传到本机；远程图片只保存链接。</p>
+        </div>
+
+        <div id="links-section" class="capture-section hidden">
+          <div class="capture-section-head">
+            <span>链接</span>
+            <span id="link-count" class="muted small"></span>
+          </div>
+          <div id="link-list" class="capture-chip-list"></div>
+        </div>
+
+        <label class="field">
+          <span>原文链接（可选）</span>
+          <input id="source-url" type="url" inputmode="url" placeholder="https://…">
+        </label>
+
+        <div class="capture-actions">
+          <label class="field capture-mode">
+            <span>处理方式</span>
+            <select id="capture-mode">
+              <option value="full">整理并分析（推荐）</option>
+              <option value="classify">仅整理分类</option>
+              <option value="save">仅保存，稍后整理</option>
+            </select>
+          </label>
+          <button class="btn btn-primary capture-save" type="submit" id="save-btn">保存到知识库</button>
+        </div>
+        <p id="capture-error" class="capture-error hidden" role="alert"></p>
+      </form>
+
+      <div id="result-view" class="capture-result hidden" role="status">
+        <div class="capture-result-icon" aria-hidden="true">✓</div>
+        <h2>已保存</h2>
+        <p id="result-message" class="muted">内容已经发送到本机 agent。</p>
+        <button id="again-btn" class="btn btn-primary" type="button">再记一条</button>
+      </div>
+    </section>
+
+    <footer class="capture-footer">
+      <span class="muted small">内容只会发送到你自己的本机 agent。</span>
+      <a class="small" href="/health" target="_blank" rel="noreferrer">服务状态</a>
+    </footer>
+  </div>
+  <script src="/capture.js" type="module"></script>
+</body>
+</html>

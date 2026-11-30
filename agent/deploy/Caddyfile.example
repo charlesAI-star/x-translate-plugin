@@ -13,10 +13,14 @@
 kb.dreamtohaha.fun:8443 {
 	encode zstd gzip
 
-	# 默认只暴露插件需要的两个入口：POST /ingest 和 GET /health。
-	# Web UI 与 /api/* 仍然只能在本机访问。
-	@agent path /ingest* /health*
-	handle @agent {
+	# 域名根路径直接进入手动收藏页。
+	@root path /
+	redir @root /capture 302
+
+	# 公网只暴露：手动收藏页、登录/会话、图片上传、ingest、health。
+	# /api/* 的其他管理接口（列表、删除、周报、设置）仍然只能在本机访问。
+	@public path /capture* /style.css /api/auth/* /api/uploads /ingest* /health*
+	handle @public {
 		reverse_proxy 127.0.0.1:8788 {
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Forwarded-Proto {scheme}
@@ -39,8 +43,8 @@ kb.dreamtohaha.fun:8443 {
 	}
 }
 
-# 如果确实需要从外网打开 Web UI 或调用 /api/*，把上面的 @agent/handle 部分
-# 替换成下面这段。UI 和 API 仍然需要 Bearer Token。
+# 如果确实需要从外网打开完整 Web UI 或调用全部 /api/*，把上面的 @public/handle
+# 部分替换成下面这段。UI 和 API 仍然需要 Bearer Token 或密码登录。
 #
 #	reverse_proxy 127.0.0.1:8788 {
 #		header_up X-Forwarded-For {remote_host}

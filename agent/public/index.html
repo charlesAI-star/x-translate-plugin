@@ -142,6 +142,27 @@
             <span>服务状态</span>
             <div id="settings-status" class="muted small">未检查</div>
           </div>
+          <div class="settings-section">
+            <div class="settings-section-head">
+              <span>远程访问密码</span>
+              <span id="settings-password-state" class="badge mode">未设置</span>
+            </div>
+            <p class="muted small settings-hint">
+              设置后，可以在手机或其他电脑上打开域名的 <code>/capture</code> 页面，输入密码保存内容。Token 仍然有效。
+            </p>
+            <label class="field">
+              <span>新密码</span>
+              <input id="settings-password" type="password" autocomplete="new-password" placeholder="至少 8 位" />
+            </label>
+            <label class="field">
+              <span>确认密码</span>
+              <input id="settings-password-confirm" type="password" autocomplete="new-password" placeholder="再输入一次" />
+            </label>
+            <div class="dialog-actions">
+              <button type="button" id="btn-save-password" class="btn">设置密码</button>
+              <button type="button" id="btn-clear-password" class="btn btn-danger">清除密码</button>
+            </div>
+          </div>
           <div class="dialog-actions">
             <button type="button" id="btn-test" class="btn">测试连接</button>
             <button type="submit" class="btn btn-primary">保存</button>

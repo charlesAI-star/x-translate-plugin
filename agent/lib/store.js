@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDb, tx } from './db.js';
-import { capturesDir } from './config.js';
+import { capturesDir, uploadsDir } from './config.js';
 import { formatDateLocal, nowIso, parseJson, randomKey, safeFileId, truncate } from './util.js';
 
 const ENTRY_FROM = `
@@ -624,8 +624,62 @@ function captureJsonPath(id, capturedAt) {
 }
 
 /**
+ * Record an uploaded image before it is attached to an entry.
+ */
+export function createUpload({ id, fileName, mime, size }) {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO uploads (id, entry_id, file_name, mime, size, created_at)
+    VALUES (?, NULL, ?, ?, ?, ?)
+  `).run(String(id), String(fileName), String(mime), Number(size) || 0, nowIso());
+  return { id: String(id), fileName: String(fileName), mime: String(mime), size: Number(size) || 0 };
+}
+
+export function attachUploads(entryId, ids = []) {
+  const uploadIds = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter(Boolean))];
+  if (!uploadIds.length) return 0;
+  const db = getDb();
+  const placeholders = uploadIds.map(() => '?').join(',');
+  const result = db.prepare(`
+    UPDATE uploads SET entry_id = ?
+    WHERE id IN (${placeholders}) AND (entry_id IS NULL OR entry_id = ?)
+  `).run(String(entryId), ...uploadIds, String(entryId));
+  return Number(result.changes || 0);
+}
+
+export function deleteUploadsForEntry(entryId) {
+  const db = getDb();
+  const rows = db.prepare('SELECT file_name FROM uploads WHERE entry_id = ?').all(String(entryId));
+  db.prepare('DELETE FROM uploads WHERE entry_id = ?').run(String(entryId));
+  return rows.map((row) => row.file_name);
+}
+
+export function cleanupOrphanUploads(maxAgeMs = 24 * 60 * 60 * 1000) {
+  const db = getDb();
+  const cutoff = new Date(Date.now() - Math.max(0, Number(maxAgeMs) || 0)).toISOString();
+  const rows = db.prepare(`
+    SELECT id, file_name FROM uploads
+    WHERE entry_id IS NULL AND created_at < ?
+  `).all(cutoff);
+  if (!rows.length) return 0;
+  tx(() => {
+    for (const row of rows) db.prepare('DELETE FROM uploads WHERE id = ?').run(row.id);
+  });
+  let removed = 0;
+  for (const row of rows) {
+    try {
+      fs.rmSync(path.join(uploadsDir(), row.file_name), { force: true });
+      removed += 1;
+    } catch {
+      // 文件已不存在时忽略。
+    }
+  }
+  return removed;
+}
+
+/**
  * Permanently delete an entry from the recycle bin.
- * Removes the database rows, the raw capture JSON and every exported Markdown file.
+ * Removes the database rows, the raw capture JSON, uploaded images and every exported Markdown file.
  */
 export function purgeEntry(id, { actor = 'user' } = {}) {
   const db = getDb();
@@ -641,17 +695,25 @@ export function purgeEntry(id, { actor = 'user' } = {}) {
     throw err;
   }
   const rawPath = captureJsonPath(row.id, row.captured_at);
+  const uploadFiles = db.prepare('SELECT file_name FROM uploads WHERE entry_id = ?').all(String(id)).map((item) => item.file_name);
   const removed = {};
   tx(() => {
     removed.notes = Number(db.prepare('DELETE FROM notes WHERE entry_id = ?').run(String(id)).changes || 0);
     removed.events = Number(db.prepare('DELETE FROM events WHERE entry_id = ?').run(String(id)).changes || 0);
+    removed.uploads = Number(db.prepare('DELETE FROM uploads WHERE entry_id = ?').run(String(id)).changes || 0);
     db.prepare('DELETE FROM entries WHERE id = ?').run(String(id));
     removed.captures = Number(db.prepare('DELETE FROM captures WHERE id = ?').run(String(id)).changes || 0);
   });
   removed.files = 0;
-  for (const file of [row.markdown_path, rawPath]) {
+  const files = [
+    row.markdown_path,
+    rawPath,
+    ...uploadFiles.map((fileName) => path.join(uploadsDir(), fileName))
+  ];
+  for (const file of files) {
     if (!file) continue;
     try {
+      if (!fs.existsSync(file)) continue;
       fs.rmSync(file, { force: true });
       removed.files += 1;
     } catch {
