@@ -29,6 +29,9 @@
 
   const state = {
     token: localStorage.getItem(TOKEN_KEY) || '',
+    authMethod: '',
+    authMode: 'password',
+    passwordConfigured: false,
     view: 'entries',
     category: '',
     status: '',
@@ -193,10 +196,13 @@
       }
     }
     if (response.status === 401) {
-      state.token = '';
-      localStorage.removeItem(TOKEN_KEY);
-      showAuthDialog();
-      const err = new Error('需要有效的访问 Token');
+      if (state.token) {
+        state.token = '';
+        localStorage.removeItem(TOKEN_KEY);
+      }
+      state.authMethod = '';
+      showAuthDialog(state.passwordConfigured ? 'password' : 'token');
+      const err = new Error('登录已过期，请重新登录');
       err.code = 'AUTH_REQUIRED';
       throw err;
     }
@@ -231,10 +237,68 @@
     });
   }
 
-  function showAuthDialog() {
+  function updateAuthUi() {
+    const canManage = state.authMethod === 'local' || state.authMethod === 'token';
+    $('#btn-settings')?.classList.toggle('hidden', !canManage);
+    $('#btn-logout')?.classList.toggle('hidden', !state.authMethod || state.authMethod === 'local');
+  }
+
+  function showAuthError(message) {
+    const node = $('#auth-error');
+    if (!node) return;
+    node.textContent = message || '';
+    node.classList.toggle('hidden', !message);
+  }
+
+  function updateAuthDialog() {
+    const passwordMode = state.passwordConfigured && state.authMode === 'password';
+    $('#auth-password-field')?.classList.toggle('hidden', !passwordMode);
+    $('#auth-token-field')?.classList.toggle('hidden', passwordMode);
+    const toggle = $('#auth-toggle-mode');
+    if (toggle) {
+      toggle.classList.toggle('hidden', !state.passwordConfigured);
+      toggle.textContent = passwordMode ? '改用 Token 登录' : '改用密码登录';
+    }
+    const title = $('#auth-title');
+    if (title) title.textContent = passwordMode ? '登录知识库' : '需要访问凭证';
+    const hint = $('#auth-hint');
+    if (hint) {
+      hint.textContent = passwordMode
+        ? '输入访问密码后即可查看和新增内容。'
+        : state.passwordConfigured
+          ? '输入 agent Token 后继续。'
+          : '本机还没有设置远程访问密码。可以改用 Token，或先在本机设置页设置密码。';
+    }
+    const submit = $('#auth-submit');
+    if (submit) submit.textContent = passwordMode ? '登录' : '继续';
+  }
+
+  function showAuthDialog(mode = '') {
+    state.authMode = mode || (state.passwordConfigured && !state.token ? 'password' : 'token');
+    if (!state.passwordConfigured) state.authMode = 'token';
+    updateAuthDialog();
+    showAuthError('');
     closeAllDialogs($('#auth-dialog'));
     openDialog($('#auth-dialog'));
-    setTimeout(() => $('#auth-token')?.focus(), 30);
+    setTimeout(() => {
+      const target = state.authMode === 'password' ? $('#auth-password') : $('#auth-token');
+      target?.focus();
+    }, 30);
+  }
+
+  function renderLoggedOut() {
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+    content.append(
+      el(
+        'div',
+        { class: 'empty' },
+        el('h3', { text: '登录后查看知识库' }),
+        el('p', { text: '输入远程访问密码或 Token，即可查看已保存的内容并新增笔记。' })
+      )
+    );
+    $('#topbar')?.classList.add('hidden');
   }
 
   /* Status and categories */
@@ -860,9 +924,13 @@
     const original = el('section', { class: 'detail-section' });
     original.append(el('h4', { text: '原文' }));
     const text = entry.content?.text || '';
-    original.append(
-      el('pre', { class: 'original-text', text: text || '（没有正文，可能只有链接或媒体）' })
-    );
+    if (entry.content?.format === 'markdown' && entry.content?.html) {
+      original.append(trustedHtml('div', 'markdown original-rich', entry.content.html));
+    } else {
+      original.append(
+        el('pre', { class: 'original-text', text: text || '（没有正文，可能只有链接或媒体）' })
+      );
+    }
     if (entry.content?.truncated) {
       original.append(el('p', { class: 'muted small', text: '原文较长，插件保存的是截断后的文本。' }));
     }
@@ -931,7 +999,7 @@
       body.append(section);
     }
 
-    if (entry.links?.length) {
+    if (entry.links?.length && entry.content?.format !== 'markdown') {
       const section = el('section', { class: 'detail-section' });
       section.append(el('h4', { text: '链接' }));
       const list = el('ul', { class: 'link-list' });
@@ -2526,6 +2594,22 @@
       renderWeeklyView();
     });
 
+    $('#btn-new-capture')?.addEventListener('click', () => {
+      window.location.href = '/capture';
+    });
+
+    $('#btn-logout')?.addEventListener('click', async () => {
+      try {
+        await api('/api/auth/logout', { method: 'POST', body: {} });
+      } catch {
+        // 即使服务端退出失败，也要清掉本机凭证。
+      }
+      state.token = '';
+      localStorage.removeItem(TOKEN_KEY);
+      state.authMethod = '';
+      window.location.reload();
+    });
+
     $('#btn-add-category')?.addEventListener('click', () => openCategoryDialog({ mode: 'create' }));
     $('#btn-settings')?.addEventListener('click', () => {
       $('#settings-token').value = state.token;
@@ -2573,14 +2657,61 @@
       bootstrap();
     });
 
-    $('#auth-form')?.addEventListener('submit', (event) => {
+    $('#auth-toggle-mode')?.addEventListener('click', () => {
+      state.authMode = state.authMode === 'password' ? 'token' : 'password';
+      updateAuthDialog();
+      showAuthError('');
+      const target = state.authMode === 'password' ? $('#auth-password') : $('#auth-token');
+      target?.focus();
+    });
+
+    $('#auth-form')?.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const token = $('#auth-token').value.trim();
-      if (!token) return;
-      state.token = token;
-      localStorage.setItem(TOKEN_KEY, token);
-      closeDialog($('#auth-dialog'));
-      bootstrap();
+      showAuthError('');
+      const submit = $('#auth-submit');
+      if (submit) submit.disabled = true;
+      try {
+        if (state.authMode === 'password') {
+          const password = $('#auth-password')?.value || '';
+          if (!password) {
+            showAuthError('请输入访问密码');
+            return;
+          }
+          const response = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password })
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(data?.error?.message || '密码不正确');
+          }
+          const input = $('#auth-password');
+          if (input) input.value = '';
+          state.authMethod = 'password';
+        } else {
+          const token = $('#auth-token')?.value.trim() || '';
+          if (!token) {
+            showAuthError('请输入 Token');
+            return;
+          }
+          state.token = token;
+          localStorage.setItem(TOKEN_KEY, token);
+          const session = await api('/api/auth/session');
+          if (!session.authenticated) {
+            state.token = '';
+            localStorage.removeItem(TOKEN_KEY);
+            throw new Error('Token 无效或已被更换');
+          }
+          state.authMethod = session.method || 'token';
+        }
+        closeDialog($('#auth-dialog'));
+        await bootstrap();
+      } catch (err) {
+        showAuthError(err.message || '登录失败');
+      } finally {
+        if (submit) submit.disabled = false;
+      }
     });
 
     $$('[data-close]').forEach((button) => {
@@ -2607,6 +2738,32 @@
   }
 
   async function bootstrap() {
+    let session;
+    try {
+      session = await api('/api/auth/session');
+    } catch (err) {
+      const content = $('#content');
+      if (content) {
+        clear(content);
+        content.append(
+          el(
+            'div',
+            { class: 'empty' },
+            el('h3', { text: '无法连接知识库服务' }),
+            el('p', { text: err.message || '请检查网络或本机 agent 是否在运行' })
+          )
+        );
+      }
+      return;
+    }
+    state.passwordConfigured = Boolean(session.passwordConfigured);
+    state.authMethod = session.method || '';
+    updateAuthUi();
+    if (!session.authenticated) {
+      renderLoggedOut();
+      showAuthDialog(state.passwordConfigured ? 'password' : 'token');
+      return;
+    }
     try {
       await refreshStatus();
       await refreshCategories();
@@ -2619,8 +2776,8 @@
             el(
               'div',
               { class: 'empty' },
-              el('h3', { text: '无法连接本地服务' }),
-              el('p', { text: err.message || '请先启动 agent：node agent/server.js' })
+              el('h3', { text: '无法连接知识库服务' }),
+              el('p', { text: err.message || '请检查网络或本机 agent 是否在运行' })
             )
           );
         }

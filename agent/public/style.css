@@ -354,6 +354,12 @@ a:hover {
   color: var(--muted);
 }
 
+.sidebar-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .llm-status {
   display: flex;
   align-items: center;
@@ -856,6 +862,17 @@ textarea:focus {
   gap: 14px;
 }
 
+.auth-actions {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.auth-error {
+  margin: 0;
+  color: var(--red);
+  font-size: 12px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -1277,6 +1294,15 @@ textarea:focus {
   font-size: 13.5px;
   line-height: 1.75;
   word-break: break-word;
+}
+
+.markdown img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
 
 .markdown h1 {

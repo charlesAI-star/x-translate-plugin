@@ -54,6 +54,7 @@
         </div>
 
         <div class="sidebar-section sidebar-links">
+          <button class="nav-item" id="btn-new-capture"><span>新增内容</span><span class="nav-count">＋</span></button>
           <button class="nav-item" data-view="activity"><span>活跃记录</span></button>
           <button class="nav-item" data-view="weekly">
             <span>每周报告</span><span class="nav-count warn hidden" id="count-proposals">0</span>
@@ -67,7 +68,10 @@
 
         <footer class="sidebar-foot">
           <span id="llm-status" class="llm-status"><i class="dot"></i>检查中…</span>
-          <button id="btn-settings" class="link-btn">设置</button>
+          <span class="sidebar-foot-actions">
+            <button id="btn-logout" class="link-btn hidden">退出</button>
+            <button id="btn-settings" class="link-btn">设置</button>
+          </span>
         </footer>
       </aside>
 
@@ -250,17 +254,23 @@
       <form id="auth-form">
         <header class="dialog-head">
           <div class="dialog-head-main">
-            <h2>需要 Token</h2>
-            <div class="meta-line">服务端启用了访问 Token，请输入后继续。</div>
+            <h2 id="auth-title">登录知识库</h2>
+            <div class="meta-line" id="auth-hint">输入访问密码后即可查看和新增内容。</div>
           </div>
         </header>
         <div class="dialog-body form-stack">
-          <label class="field">
-            <span>Token</span>
-            <input id="auth-token" type="password" autocomplete="off" required />
+          <label class="field" id="auth-password-field">
+            <span>访问密码</span>
+            <input id="auth-password" type="password" autocomplete="current-password" placeholder="远程访问密码" />
           </label>
-          <div class="dialog-actions">
-            <button type="submit" class="btn btn-primary">继续</button>
+          <label class="field hidden" id="auth-token-field">
+            <span>Token</span>
+            <input id="auth-token" type="password" autocomplete="off" spellcheck="false" placeholder="agent token" />
+          </label>
+          <p id="auth-error" class="auth-error hidden" role="alert"></p>
+          <div class="dialog-actions auth-actions">
+            <button type="button" id="auth-toggle-mode" class="link-btn">改用 Token 登录</button>
+            <button type="submit" class="btn btn-primary" id="auth-submit">登录</button>
           </div>
         </div>
       </form>

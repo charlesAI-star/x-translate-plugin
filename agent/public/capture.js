@@ -9,6 +9,12 @@ const EXT_MIME = {
   webp: 'image/webp',
   gif: 'image/gif'
 };
+const UPLOAD_IMAGE_RE = /^\/uploads\/[a-f0-9-]{36}\.(?:png|jpe?g|webp|gif)$/i;
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED', 'NOSCRIPT']);
+const BLOCK_TAGS = new Set([
+  'P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+  'UL', 'OL', 'BLOCKQUOTE', 'PRE', 'HR', 'FIGURE', 'FIGCAPTION'
+]);
 
 const $ = (id) => document.getElementById(id);
 
@@ -26,22 +32,12 @@ const editorView = $('editor-view');
 const authBadge = $('auth-badge');
 const logoutBtn = $('logout-btn');
 const captureForm = $('capture-form');
-const captureTitle = $('capture-title');
 const captureText = $('capture-text');
 const captureMode = $('capture-mode');
 const sourceUrlInput = $('source-url');
 const imageFile = $('image-file');
 const uploadStatus = $('upload-status');
-const addLinkToggle = $('add-link-toggle');
-const addLinkRow = $('add-link-row');
-const linkInput = $('link-input');
-const addLinkBtn = $('add-link-btn');
-const mediaSection = $('media-section');
-const mediaGrid = $('media-grid');
-const mediaCount = $('media-count');
-const linksSection = $('links-section');
-const linkList = $('link-list');
-const linkCount = $('link-count');
+const richLink = $('rich-link');
 const saveBtn = $('save-btn');
 const captureError = $('capture-error');
 const resultView = $('result-view');
@@ -52,15 +48,9 @@ const state = {
   token: localStorage.getItem(TOKEN_KEY) || '',
   method: '',
   passwordConfigured: false,
-  media: [],
-  autoImages: [],
-  manualLinks: [],
-  autoLinks: [],
-  excludedLinks: new Set(),
-  excludedImages: new Set(),
   uploading: 0,
   saving: false,
-  syncTimer: 0
+  lastRange: null
 };
 
 class ApiError extends Error {
@@ -125,7 +115,7 @@ function showLogin({ passwordConfigured = state.passwordConfigured, message = ''
   loginForm.classList.toggle('hidden', !state.passwordConfigured);
   loginTitle.textContent = state.passwordConfigured ? '输入访问密码' : '需要登录';
   loginHint.textContent = state.passwordConfigured
-    ? '登录后即可把内容保存到家里的知识库。'
+    ? '登录后即可新增内容，也可以切换到知识库查看已有记录。'
     : '本机还没有设置远程访问密码。可以在本机打开 http://127.0.0.1:8787/ 设置密码，或改用 Token 登录。';
 
   if (message) showLoginError(message);
@@ -204,25 +194,6 @@ function isImageUrl(value) {
   }
 }
 
-function hostOf(value) {
-  try {
-    return new URL(String(value)).hostname.replace(/^www\./, '');
-  } catch {
-    return '图片';
-  }
-}
-
-function displayUrl(value) {
-  try {
-    const url = new URL(String(value));
-    const path = url.pathname === '/' ? '' : url.pathname;
-    const label = `${url.hostname}${path}`;
-    return label.length > 90 ? `${label.slice(0, 87)}…` : label;
-  } catch {
-    return String(value).slice(0, 90);
-  }
-}
-
 function countChar(text, char) {
   let count = 0;
   for (const item of text) if (item === char) count += 1;
@@ -255,125 +226,253 @@ function urlsFromText(text) {
   return urls;
 }
 
-function allMedia() {
-  return [...state.media, ...state.autoImages];
+/* Rich text editor */
+
+function editorContains(node) {
+  return Boolean(node) && (node === captureText || captureText.contains(node));
 }
 
-function allLinks() {
-  const seen = new Set();
-  const links = [];
-  for (const link of [...state.manualLinks, ...state.autoLinks]) {
-    if (seen.has(link.url)) continue;
-    seen.add(link.url);
-    links.push(link);
+function rememberSelection() {
+  const selection = window.getSelection();
+  if (!selection || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (editorContains(range.commonAncestorContainer)) state.lastRange = range.cloneRange();
+}
+
+function restoreSelection() {
+  captureText.focus({ preventScroll: true });
+  const selection = window.getSelection();
+  if (!selection) return;
+  if (state.lastRange && editorContains(state.lastRange.commonAncestorContainer)) {
+    selection.removeAllRanges();
+    selection.addRange(state.lastRange);
+    return;
   }
-  return links;
+  const range = document.createRange();
+  range.selectNodeContents(captureText);
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
-function syncDerived() {
-  const urls = urlsFromText(captureText.value);
-  const knownMedia = new Set(state.media.map((item) => item.url));
-  state.autoImages = urls
-    .filter((url) => isImageUrl(url))
-    .filter((url) => !state.excludedImages.has(url) && !knownMedia.has(url))
-    .map((url) => ({
-      key: `auto-image-${url}`,
-      kind: 'remote',
-      auto: true,
-      url,
-      name: hostOf(url)
-    }));
-  const manualLinkUrls = new Set(state.manualLinks.map((link) => link.url));
-  state.autoLinks = urls
-    .filter((url) => !isImageUrl(url))
-    .filter((url) => !state.excludedLinks.has(url) && !manualLinkUrls.has(url))
-    .map((url) => ({ url, text: '', auto: true }));
-  renderMedia();
-  renderLinks();
+function insertNodeAtSelection(node) {
+  restoreSelection();
+  const selection = window.getSelection();
+  if (!selection || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+  range.insertNode(node);
+  range.setStartAfter(node);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  state.lastRange = range.cloneRange();
 }
 
-function revokeObjectUrl(item) {
-  if (item?.objectUrl) {
-    URL.revokeObjectURL(item.objectUrl);
-    item.objectUrl = '';
-  }
-}
-
-function removeMediaItem(item) {
-  if (item.auto) {
-    state.excludedImages.add(item.url);
-  } else {
-    revokeObjectUrl(item);
-    state.media = state.media.filter((entry) => entry.key !== item.key);
-  }
-  syncDerived();
-}
-
-function renderMedia() {
-  const items = allMedia();
-  mediaSection.classList.toggle('hidden', !items.length);
-  mediaCount.textContent = items.length ? `${items.length} 张` : '';
-  const nodes = items.map((item) => {
-    const figure = document.createElement('figure');
-    figure.className = `capture-media${item.uploading ? ' is-uploading' : ''}`;
-    if (!item.uploading) {
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'capture-remove';
-      remove.title = '移除这张图片';
-      remove.setAttribute('aria-label', '移除图片');
-      remove.textContent = '×';
-      remove.addEventListener('click', () => removeMediaItem(item));
-      figure.append(remove);
+function insertPlainText(text) {
+  restoreSelection();
+  const selection = window.getSelection();
+  if (!selection || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  const fragment = document.createDocumentFragment();
+  let last = null;
+  lines.forEach((line, index) => {
+    if (index > 0) {
+      last = document.createElement('br');
+      fragment.append(last);
     }
-    const image = document.createElement('img');
-    image.src = item.objectUrl || item.url;
-    image.alt = item.name || '图片';
-    image.loading = 'lazy';
-    figure.append(image);
-    const caption = document.createElement('figcaption');
-    caption.textContent = item.kind === 'remote' ? '远程图片' : item.name || '上传的图片';
-    figure.append(caption);
-    return figure;
+    if (line) {
+      last = document.createTextNode(line);
+      fragment.append(last);
+    }
   });
-  mediaGrid.replaceChildren(...nodes);
+  if (!last) return;
+  range.insertNode(fragment);
+  range.setStartAfter(last);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  state.lastRange = range.cloneRange();
 }
 
-function removeLink(link) {
-  if (link.auto) {
-    state.excludedLinks.add(link.url);
-  } else {
-    state.manualLinks = state.manualLinks.filter((item) => item.url !== link.url);
+function inlineMarkdown(node) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return String(node.nodeValue || "")
+      .replace(/\u200b/g, "")
+      .replace(/\u00a0/g, " ")
+      .replace(/\s+/g, ' ');
   }
-  syncDerived();
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+  const tag = node.tagName;
+  if (SKIP_TAGS.has(tag)) return '';
+  const inner = Array.from(node.childNodes).map(inlineMarkdown).join('');
+  switch (tag) {
+    case 'BR':
+      return '\n\n';
+    case 'STRONG':
+    case 'B':
+      return inner.trim() ? `**${inner.trim()}**` : '';
+    case 'EM':
+    case 'I':
+      return inner.trim() ? `*${inner.trim()}*` : '';
+    case 'CODE': {
+      const value = inner.trim();
+      return value ? `\`${value.replace(/`/g, '')}\`` : '';
+    }
+    case 'A': {
+      const href = node.getAttribute('href') || '';
+      if (!isHttpUrl(href)) return inner;
+      const label = inner.trim() || href;
+      return `[${label}](${href})`;
+    }
+    case 'IMG': {
+      const src = node.getAttribute('src') || '';
+      if (!isHttpUrl(src) && !UPLOAD_IMAGE_RE.test(src)) return '';
+      const alt = String(node.getAttribute('alt') || '').replace(/[\]\n]/g, ' ').trim();
+      return `![${alt}](${src})`;
+    }
+    default:
+      return inner;
+  }
 }
 
-function renderLinks() {
-  const links = allLinks();
-  linksSection.classList.toggle('hidden', !links.length);
-  linkCount.textContent = links.length ? `${links.length} 条` : '';
-  const nodes = links.map((link) => {
-    const chip = document.createElement('span');
-    chip.className = 'capture-chip';
-    const anchor = document.createElement('a');
-    anchor.href = link.url;
-    anchor.target = '_blank';
-    anchor.rel = 'noopener noreferrer';
-    anchor.title = link.url;
-    anchor.textContent = displayUrl(link.url);
-    chip.append(anchor);
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'capture-remove';
-    remove.title = '移除链接';
-    remove.setAttribute('aria-label', '移除链接');
-    remove.textContent = '×';
-    remove.addEventListener('click', () => removeLink(link));
-    chip.append(remove);
-    return chip;
-  });
-  linkList.replaceChildren(...nodes);
+function listMarkdown(node) {
+  const ordered = node.tagName === 'OL';
+  const items = [];
+  for (const child of node.children) {
+    if (child.tagName !== 'LI') continue;
+    const text = Array.from(child.childNodes)
+      .filter((item) => !(item.nodeType === Node.ELEMENT_NODE && (item.tagName === 'UL' || item.tagName === 'OL')))
+      .map(inlineMarkdown)
+      .join('')
+      .trim();
+    if (text) items.push(`${ordered ? `${items.length + 1}.` : '-'} ${text}`);
+  }
+  return items.join('\n');
 }
+
+function blockChildren(node) {
+  const blocks = [];
+  let buffer = [];
+  const flush = () => {
+    const text = buffer.join('').trim();
+    if (text) blocks.push(text);
+    buffer = [];
+  };
+  for (const child of node.childNodes) {
+    if (child.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has(child.tagName)) {
+      flush();
+      blocks.push(...blockMarkdown(child));
+    } else {
+      buffer.push(inlineMarkdown(child));
+    }
+  }
+  flush();
+  return blocks;
+}
+
+function blockMarkdown(node) {
+  const tag = node.tagName;
+  if (SKIP_TAGS.has(tag)) return [];
+  if (tag === 'HR') return ['---'];
+  if (tag === 'PRE') {
+    const code = String(node.textContent || '').replace(/\n$/, '');
+    return code ? [`\`\`\`\n${code}\n\`\`\``] : [];
+  }
+  if (/^H[1-6]$/.test(tag)) {
+    const level = Number(tag.slice(1));
+    const text = inlineMarkdown(node).trim();
+    return text ? [`${'#'.repeat(level)} ${text}`] : [];
+  }
+  if (tag === 'BLOCKQUOTE') {
+    const inner = blockChildren(node);
+    if (!inner.length) return [];
+    const quoted = inner.join('\n\n').split('\n').map((line) => `> ${line}`).join('\n');
+    return [quoted];
+  }
+  if (tag === 'UL' || tag === 'OL') {
+    const list = listMarkdown(node);
+    return list ? [list] : [];
+  }
+  if (Array.from(node.children).some((child) => BLOCK_TAGS.has(child.tagName))) {
+    return blockChildren(node);
+  }
+  const text = inlineMarkdown(node).trim();
+  return text ? [text] : [];
+}
+
+function editorMarkdown() {
+  const blocks = [];
+  let buffer = [];
+  const flush = () => {
+    const text = buffer.join('').trim();
+    if (text) blocks.push(text);
+    buffer = [];
+  };
+  for (const child of captureText.childNodes) {
+    if (child.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has(child.tagName)) {
+      flush();
+      blocks.push(...blockMarkdown(child));
+    } else {
+      buffer.push(inlineMarkdown(child));
+    }
+  }
+  flush();
+  return blocks.filter(Boolean).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function insertImage(url, alt) {
+  const wrapper = document.createElement('div');
+  const image = document.createElement('img');
+  image.src = url;
+  image.alt = alt || '图片';
+  image.loading = 'lazy';
+  wrapper.append(image);
+  insertNodeAtSelection(wrapper);
+  clearError();
+}
+
+function toggleLink() {
+  const raw = window.prompt('输入链接地址（http:// 或 https://）', 'https://');
+  if (raw === null) return;
+  const url = raw.trim();
+  if (!isHttpUrl(url)) {
+    showError('链接必须以 http:// 或 https:// 开头');
+    return;
+  }
+  restoreSelection();
+  const selection = window.getSelection();
+  if (!selection || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  if (range.collapsed) {
+    anchor.textContent = url;
+  } else {
+    anchor.append(range.extractContents());
+    if (!anchor.textContent.trim()) anchor.textContent = url;
+  }
+  range.insertNode(anchor);
+  range.setStartAfter(anchor);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  state.lastRange = range.cloneRange();
+  clearError();
+}
+
+function applyCommand(button) {
+  restoreSelection();
+  document.execCommand(button.dataset.command, false, button.dataset.value || null);
+  rememberSelection();
+  clearError();
+}
+
+/* Uploads and saving */
 
 function imageMime(file) {
   if (ALLOWED_IMAGE_TYPES.has(file.type)) return file.type;
@@ -399,20 +498,7 @@ async function uploadFiles(fileList) {
       showError(`${file.name || '图片'} 超过 10 MB，无法上传`);
       continue;
     }
-    const tempKey = `upload-${makeId()}`;
-    const objectUrl = URL.createObjectURL(file);
-    const item = {
-      key: tempKey,
-      kind: 'upload',
-      auto: false,
-      url: objectUrl,
-      objectUrl,
-      name: file.name || '粘贴的图片',
-      uploading: true
-    };
-    state.media.push(item);
     state.uploading += 1;
-    renderMedia();
     updateBusy();
     try {
       const data = await api('/api/uploads', {
@@ -420,18 +506,13 @@ async function uploadFiles(fileList) {
         headers: { 'Content-Type': mime },
         body: file
       });
-      item.url = data.upload?.url || '';
-      item.uploadId = data.upload?.id || '';
-      item.uploading = false;
-      if (!item.url) throw new ApiError('图片上传失败：服务没有返回地址');
-      if (state.excludedImages.has(item.url)) state.excludedImages.delete(item.url);
+      const url = data.upload?.url || '';
+      if (!url) throw new ApiError('图片上传失败：服务没有返回地址');
+      insertImage(url, file.name || '图片');
     } catch (err) {
-      revokeObjectUrl(item);
-      state.media = state.media.filter((entry) => entry.key !== tempKey);
       if (!(err instanceof ApiError && err.status === 401)) showError(err.message);
     } finally {
       state.uploading = Math.max(0, state.uploading - 1);
-      renderMedia();
       updateBusy();
     }
   }
@@ -445,39 +526,12 @@ function updateBusy() {
   uploadStatus.textContent = state.uploading ? `${state.uploading} 张图片上传中…` : '';
 }
 
-function addManualUrl(value) {
-  const url = trimUrl(String(value || '').trim());
-  if (!url) return false;
-  if (!isHttpUrl(url)) {
-    showError('请输入 http:// 或 https:// 开头的链接');
-    return false;
-  }
-  clearError();
-  if (isImageUrl(url)) {
-    if (!allMedia().some((item) => item.url === url)) {
-      state.media.push({
-        key: `remote-${url}`,
-        kind: 'remote',
-        auto: false,
-        url,
-        name: hostOf(url)
-      });
-    }
-  } else if (!allLinks().some((link) => link.url === url)) {
-    state.manualLinks.push({ url, text: '', auto: false });
-  }
-  syncDerived();
-  return true;
-}
-
 function buildCapture() {
-  const text = captureText.value.trim();
-  const title = captureTitle.value.trim();
+  const text = editorMarkdown();
   const sourceUrl = sourceUrlInput.value.trim();
-  const links = allLinks().map((link) => ({ url: link.url, text: link.text || '' }));
-  const media = allMedia()
-    .filter((item) => !item.uploading && item.url)
-    .map((item) => ({ type: 'image', url: item.url, alt: item.name || '' }));
+  const links = urlsFromText(text)
+    .filter((url) => !isImageUrl(url))
+    .map((url) => ({ url, text: '' }));
   return {
     schema: 'xtr.capture/1',
     id: makeId(),
@@ -490,12 +544,13 @@ function buildCapture() {
       author: null
     },
     content: {
-      title: title || null,
-      text
+      title: null,
+      text,
+      format: 'markdown'
     },
     links,
-    media,
-    client: { name: 'kb-capture', version: '1.0.0' }
+    media: [],
+    client: { name: 'kb-capture', version: '2.0.0' }
   };
 }
 
@@ -507,11 +562,10 @@ async function handleSave(event) {
     return;
   }
   clearError();
-  syncDerived();
-  const text = captureText.value.trim();
+  const text = editorMarkdown();
   const sourceUrl = sourceUrlInput.value.trim();
-  if (!text && !allLinks().length && !allMedia().length) {
-    showError('请至少粘贴文字、链接或图片中的一项');
+  if (!text) {
+    showError('请先输入内容或插入图片');
     return;
   }
   if (sourceUrl && !isHttpUrl(sourceUrl)) {
@@ -539,27 +593,20 @@ function showResult(message) {
 }
 
 function resetForm() {
-  for (const item of state.media) revokeObjectUrl(item);
   captureForm.reset();
+  captureText.replaceChildren();
   captureMode.value = 'full';
-  state.media = [];
-  state.autoImages = [];
-  state.manualLinks = [];
-  state.autoLinks = [];
-  state.excludedLinks.clear();
-  state.excludedImages.clear();
   state.uploading = 0;
   state.saving = false;
-  addLinkRow.classList.add('hidden');
-  linkInput.value = '';
+  state.lastRange = null;
   clearError();
-  renderMedia();
-  renderLinks();
   updateBusy();
   resultView.classList.add('hidden');
   captureForm.classList.remove('hidden');
   captureText.focus();
 }
+
+/* Auth and events */
 
 loginForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -635,9 +682,11 @@ logoutBtn.addEventListener('click', async () => {
 
 captureText.addEventListener('input', () => {
   clearError();
-  clearTimeout(state.syncTimer);
-  state.syncTimer = setTimeout(syncDerived, 220);
+  rememberSelection();
 });
+
+captureText.addEventListener('keyup', rememberSelection);
+captureText.addEventListener('mouseup', rememberSelection);
 
 captureText.addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -646,32 +695,27 @@ captureText.addEventListener('keydown', (event) => {
   }
 });
 
-captureTitle.addEventListener('input', clearError);
+document.addEventListener('selectionchange', () => {
+  const selection = window.getSelection();
+  if (selection?.rangeCount && editorContains(selection.anchorNode)) rememberSelection();
+});
+
+for (const button of document.querySelectorAll('[data-command]')) {
+  button.addEventListener('mousedown', (event) => event.preventDefault());
+  button.addEventListener('click', () => applyCommand(button));
+}
+
+richLink.addEventListener('mousedown', (event) => event.preventDefault());
+richLink.addEventListener('click', toggleLink);
+
+document.execCommand('styleWithCSS', false, false);
+
 sourceUrlInput.addEventListener('input', clearError);
 
 imageFile.addEventListener('change', () => {
   const files = [...imageFile.files];
   imageFile.value = '';
   uploadFiles(files);
-});
-
-addLinkToggle.addEventListener('click', () => {
-  const hidden = addLinkRow.classList.toggle('hidden');
-  if (!hidden) linkInput.focus();
-});
-
-addLinkBtn.addEventListener('click', () => {
-  if (addManualUrl(linkInput.value)) {
-    linkInput.value = '';
-    addLinkRow.classList.add('hidden');
-  }
-});
-
-linkInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    addLinkBtn.click();
-  }
 });
 
 document.addEventListener('paste', (event) => {
@@ -681,9 +725,17 @@ document.addEventListener('paste', (event) => {
     .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
     .map((item) => item.getAsFile())
     .filter(Boolean);
-  if (!files.length) return;
-  if (items.every((item) => item.kind === 'file')) event.preventDefault();
-  uploadFiles(files);
+  if (files.length) {
+    event.preventDefault();
+    uploadFiles(files);
+    return;
+  }
+  const plain = event.clipboardData?.getData('text/plain') || '';
+  const html = event.clipboardData?.getData('text/html') || '';
+  const text = plain || (html ? new DOMParser().parseFromString(html, 'text/html').body.innerText : '');
+  if (!text) return;
+  event.preventDefault();
+  insertPlainText(text);
 });
 
 editorView.addEventListener('dragover', (event) => {
@@ -724,6 +776,5 @@ async function boot() {
   }
 }
 
-syncDerived();
 updateBusy();
 boot();

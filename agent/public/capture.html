@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="robots" content="noindex, nofollow">
   <title>快速收藏 · 个人知识库</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23211d17'/%3E%3Ctext x='32' y='44' font-family='-apple-system,sans-serif' font-size='36' font-weight='700' fill='%23fffdf8' text-anchor='middle'%3EX%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/capture.css">
 </head>
@@ -20,6 +21,7 @@
         </div>
       </div>
       <div class="capture-auth">
+        <a class="btn btn-sm btn-ghost" href="/">查看知识库</a>
         <span id="auth-badge" class="badge hidden"></span>
         <button id="logout-btn" class="btn btn-sm btn-ghost hidden" type="button">退出</button>
       </div>
@@ -50,44 +52,32 @@
 
     <section id="editor-view" class="capture-card hidden" aria-label="保存内容">
       <form id="capture-form" class="capture-form" novalidate>
-        <label class="field">
-          <span>标题（可选）</span>
-          <input id="capture-title" type="text" maxlength="1000" placeholder="给这条内容起个名字">
-        </label>
-
-        <label class="field">
+        <div class="field">
           <span>内容</span>
-          <textarea id="capture-text" rows="9" placeholder="粘贴文字、链接，或直接粘贴一张图片……"></textarea>
-        </label>
+          <div class="rich-editor-wrap">
+            <div class="rich-toolbar" role="toolbar" aria-label="文本格式">
+              <button type="button" class="rich-tool" data-command="bold" title="加粗" aria-label="加粗"><strong>B</strong></button>
+              <button type="button" class="rich-tool" data-command="italic" title="斜体" aria-label="斜体"><em>I</em></button>
+              <button type="button" class="rich-tool" data-command="formatBlock" data-value="h3" title="小标题" aria-label="小标题">H</button>
+              <button type="button" class="rich-tool" data-command="insertUnorderedList" title="无序列表" aria-label="无序列表">•</button>
+              <button type="button" class="rich-tool" data-command="formatBlock" data-value="blockquote" title="引用" aria-label="引用">❝</button>
+              <button type="button" class="rich-tool rich-tool-text" id="rich-link" title="插入链接" aria-label="插入链接">链接</button>
+              <label class="rich-tool rich-tool-text" for="image-file" title="插入图片">图片</label>
+              <input id="image-file" class="hidden" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
+            </div>
+            <div
+              id="capture-text"
+              class="rich-editor"
+              contenteditable="true"
+              role="textbox"
+              aria-multiline="true"
+              data-placeholder="粘贴文字、链接，或直接粘贴一张图片……"
+            ></div>
+          </div>
+        </div>
 
-        <div class="capture-toolbar">
-          <label class="btn btn-sm" for="image-file">添加图片</label>
-          <input id="image-file" class="hidden" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
-          <button id="add-link-toggle" class="btn btn-sm" type="button">添加链接</button>
-          <span class="capture-toolbar-spacer"></span>
+        <div class="capture-toolbar capture-toolbar-status">
           <span id="upload-status" class="muted small" role="status"></span>
-        </div>
-
-        <div id="add-link-row" class="capture-inline-form hidden">
-          <input id="link-input" type="url" inputmode="url" placeholder="https://example.com/article">
-          <button id="add-link-btn" class="btn btn-sm" type="button">添加</button>
-        </div>
-
-        <div id="media-section" class="capture-section hidden">
-          <div class="capture-section-head">
-            <span>图片</span>
-            <span id="media-count" class="muted small"></span>
-          </div>
-          <div id="media-grid" class="capture-media-grid"></div>
-          <p class="muted small capture-section-hint">图片会上传到本机；远程图片只保存链接。</p>
-        </div>
-
-        <div id="links-section" class="capture-section hidden">
-          <div class="capture-section-head">
-            <span>链接</span>
-            <span id="link-count" class="muted small"></span>
-          </div>
-          <div id="link-list" class="capture-chip-list"></div>
         </div>
 
         <label class="field">
@@ -113,7 +103,10 @@
         <div class="capture-result-icon" aria-hidden="true">✓</div>
         <h2>已保存</h2>
         <p id="result-message" class="muted">内容已经发送到本机 agent。</p>
-        <button id="again-btn" class="btn btn-primary" type="button">再记一条</button>
+        <div class="capture-result-actions">
+          <button id="again-btn" class="btn btn-primary" type="button">再记一条</button>
+          <a class="btn" href="/">查看知识库</a>
+        </div>
       </div>
     </section>
 
