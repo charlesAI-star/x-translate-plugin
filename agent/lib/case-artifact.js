@@ -24,7 +24,8 @@ function promptEntry(entry) {
     base.tasks = (Array.isArray(analysis.tasks) ? analysis.tasks : []).slice(0, 8).map((task) => ({
       title: task.title,
       due: task.due,
-      priority: task.priority
+      priority: task.priority,
+      done: Boolean(task.done)
     }));
   } else {
     base.category = [entry.category_l1_name || entry.category_l1, entry.category_l2_name || entry.category_l2]
