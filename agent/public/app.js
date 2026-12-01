@@ -67,6 +67,7 @@
     expert: '',
     caseId: '',
     caseFilter: 'open',
+    searchQuery: '',
     expandedCategories: loadExpandedCategories(),
     knowledgeOpen: false,
     entry: null,
@@ -1386,6 +1387,141 @@
     return section;
   }
 
+  function globalSearchSection(initial = '') {
+    const section = el('section', { class: 'home-search-section' });
+    const form = el('form', { class: 'home-search-form' });
+    const input = el('input', {
+      type: 'search',
+      name: 'q',
+      maxlength: '200',
+      placeholder: '搜索全部条目、案例和案例笔记…',
+      'aria-label': '搜索全部内容'
+    });
+    input.value = initial;
+    form.append(input, el('button', { class: 'btn btn-sm', type: 'submit', text: '搜索' }));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const q = input.value.trim();
+      if (q) renderSearchView(q);
+    });
+    section.append(form);
+    return section;
+  }
+
+  async function renderSearchView(query) {
+    const q = String(query || '').trim();
+    if (!q) {
+      renderAssistantView();
+      return;
+    }
+    state.view = 'search';
+    state.searchQuery = q;
+    state.caseId = '';
+    state.expert = '';
+    updateNav();
+    $('#topbar')?.classList.add('hidden');
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+    content.append(
+      el(
+        'div',
+        { class: 'page-head' },
+        el(
+          'div',
+          {},
+          el('h2', { text: '搜索' }),
+          el('p', { text: `关键词：${q} · 只在本机查找，不调用模型` })
+        ),
+        el(
+          'div',
+          { class: 'page-actions' },
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            text: '返回助理',
+            onclick: () => {
+              state.view = 'assistant';
+              updateNav();
+              renderAssistantView();
+            }
+          })
+        )
+      )
+    );
+    content.append(globalSearchSection(q));
+    const loading = el('div', { class: 'skeleton', style: 'height:120px' });
+    content.append(loading);
+
+    let data;
+    try {
+      data = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    } catch (err) {
+      loading.remove();
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '搜索失败' }),
+          el('p', { text: err.message || '无法读取搜索结果' })
+        )
+      );
+      return;
+    }
+    if (state.view !== 'search' || state.searchQuery !== q) return;
+    loading.remove();
+
+    const results = el('div', { class: 'search-results' });
+    const addGroup = (title, nodes) => {
+      if (!nodes.length) return;
+      const section = el('section', { class: 'search-group' });
+      section.append(el('h3', { text: title }));
+      for (const node of nodes) section.append(node);
+      results.append(section);
+    };
+    addGroup(
+      `条目（${data.entries_total || 0}）`,
+      (data.entries || []).map((entry) => entryCard(entry, { showAgent: true }))
+    );
+    addGroup('案例（匹配）', (data.cases || []).map((item) => caseCard(item)));
+    addGroup('案例笔记（匹配）', (data.case_notes || []).map((note) => searchNoteCard(note)));
+    if (!results.childElementCount) {
+      results.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '没有找到匹配内容' }),
+          el('p', { text: '换个关键词试试。会匹配条目标题、摘要、原文、案例标题/问题和案例笔记。' })
+        )
+      );
+    }
+    content.append(results);
+  }
+
+  function searchNoteCard(note) {
+    const card = el('article', {
+      class: 'case-card search-note-card',
+      tabindex: '0',
+      role: 'button',
+      'aria-label': `案例笔记：${note.case_title}`
+    });
+    card.addEventListener('click', () => openCase(note.case_id));
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        openCase(note.case_id);
+      }
+    });
+    const head = el('div', { class: 'case-card-head' });
+    head.append(el('h3', { text: note.case_title }));
+    if (note.case_status === 'archived') head.append(badge('已归档', 'cat'));
+    head.append(badge('案例笔记', 'cat'));
+    card.append(head);
+    card.append(el('p', { class: 'case-note-body search-note-body', text: note.body }));
+    card.append(el('p', { class: 'muted small', text: `更新于 ${fmtDate(note.created_at)}` }));
+    return card;
+  }
+
   async function renderAssistantView() {
     const content = $('#content');
     if (!content) return;
@@ -1437,6 +1573,8 @@
         )
       )
     );
+
+    content.append(globalSearchSection());
 
     content.append(quickCaptureSection());
 
@@ -4887,6 +5025,7 @@
       else if (state.view === 'inbox') renderInboxView();
       else if (state.view === 'cases') renderCasesView();
       else if (state.view === 'case') renderCaseView(state.caseId);
+      else if (state.view === 'search') renderSearchView(state.searchQuery);
       else if (state.view === 'weekly') renderWeeklyView();
       else if (state.view === 'summaries') renderSummariesView();
       else if (state.view === 'categories') renderCategoriesView();

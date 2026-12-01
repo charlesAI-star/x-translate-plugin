@@ -2192,6 +2192,51 @@ test('cases can be archived, filtered and restored locally', async () => {
   }
 });
 
+test('global search finds entries, cases and case notes locally', async () => {
+  const marker = '搜星关键词';
+  const entryId = 'x:tweet:search-entry-1';
+  let caseId = '';
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: capture(entryId, `这是一条包含${marker}的内容。`, 'full')
+    });
+    await waitStatus(entryId, ['ready']);
+    const created = await api('/api/cases', {
+      method: 'POST',
+      body: { title: `案例 ${marker}` }
+    });
+    caseId = created.data.case.id;
+    await api(`/api/cases/${caseId}/notes`, {
+      method: 'POST',
+      body: { body: `笔记里也写了${marker}。` }
+    });
+
+    const result = await api(`/api/search?q=${encodeURIComponent(marker)}`);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.q, marker);
+    assert.ok(result.data.entries.some((item) => item.id === entryId));
+    assert.ok(result.data.entries_total >= 1);
+    assert.ok(result.data.cases.some((item) => item.id === caseId));
+    assert.ok(
+      result.data.case_notes.some((item) => item.case_id === caseId && item.body.includes(marker))
+    );
+
+    const empty = await api('/api/search?q=%20%20');
+    assert.equal(empty.status, 400);
+    assert.equal(empty.data.error.code, 'bad_request');
+
+    const none = await api(`/api/search?q=${encodeURIComponent('不存在的关键词xyz')}`);
+    assert.equal(none.status, 200);
+    assert.equal(none.data.entries.length, 0);
+    assert.equal(none.data.cases.length, 0);
+    assert.equal(none.data.case_notes.length, 0);
+  } finally {
+    if (caseId) await api(`/api/cases/${caseId}`, { method: 'DELETE' });
+    await purgeEntry(entryId);
+  }
+});
+
 test('assistant overview aggregates inbox, cases and recent runs', async () => {
   const created = await api('/ingest', {
     method: 'POST',

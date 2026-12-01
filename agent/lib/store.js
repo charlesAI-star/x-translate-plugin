@@ -818,6 +818,44 @@ export function listCases({ status = '' } = {}) {
   return db.prepare(`${CASE_SELECT} ORDER BY ca.updated_at DESC`).all().map(caseRow);
 }
 
+// 全局本地搜索 v0：条目（全部专家）、案例和案例笔记，只读、不调用模型。
+export function searchLocal({ q, limit = 20 } = {}) {
+  const term = toId(q);
+  const max = Math.min(50, Math.max(1, Number(limit) || 20));
+  if (!term) {
+    return { q: '', entries: [], entries_total: 0, cases: [], case_notes: [] };
+  }
+  const pattern = likePattern(term);
+  const db = getDb();
+  const entryResult = listEntries({ q: term, limit: max });
+  const cases = db
+    .prepare(
+      `${CASE_SELECT}
+        WHERE lower(ca.title) LIKE lower(?) ESCAPE '\\'
+          OR lower(ca.question) LIKE lower(?) ESCAPE '\\'
+          OR lower(ca.conclusion) LIKE lower(?) ESCAPE '\\'
+        ORDER BY ca.updated_at DESC LIMIT 10`
+    )
+    .all(pattern, pattern, pattern)
+    .map(caseRow);
+  const caseNotes = db
+    .prepare(
+      `SELECT cn.id, cn.case_id, cn.body, cn.created_at, ca.title AS case_title, ca.status AS case_status
+        FROM case_notes cn
+        JOIN cases ca ON ca.id = cn.case_id
+        WHERE lower(cn.body) LIKE lower(?) ESCAPE '\\'
+        ORDER BY cn.updated_at DESC, cn.id DESC LIMIT 10`
+    )
+    .all(pattern);
+  return {
+    q: term,
+    entries: entryResult.items,
+    entries_total: entryResult.total,
+    cases,
+    case_notes: caseNotes
+  };
+}
+
 export function getCase(id) {
   const db = getDb();
   const row = db.prepare(`${CASE_SELECT} WHERE ca.id = ?`).get(String(id));

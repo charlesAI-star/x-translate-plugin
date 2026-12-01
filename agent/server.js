@@ -631,6 +631,13 @@ async function handleRoutingStats(req, res, url) {
   sendOk(res, store.getRoutingStats({ days: query.days }));
 }
 
+async function handleSearch(req, res, url) {
+  const query = parseQuery(url);
+  const q = String(query.q || '').trim();
+  if (!q) throw new HttpError(400, 'bad_request', '输入要搜索的内容');
+  sendOk(res, store.searchLocal({ q, limit: query.limit }));
+}
+
 async function handleCases(req, res, url, method) {
   if (method === 'GET') {
     const query = parseQuery(url);
@@ -1341,6 +1348,7 @@ async function route(req, res) {
   }
   if (method === 'GET' && pathname === '/api/assistant') return handleAssistant(req, res);
   if (method === 'GET' && pathname === '/api/routing/stats') return handleRoutingStats(req, res, url);
+  if (method === 'GET' && pathname === '/api/search') return handleSearch(req, res, url);
   if (method === 'GET' && pathname === '/api/inbox') return handleInbox(req, res, url);
   if (pathname === '/api/cases') {
     if (method === 'GET' || method === 'POST') return handleCases(req, res, url, method);
