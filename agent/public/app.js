@@ -23,7 +23,8 @@
     classify: '整理分类',
     full: '完整分析',
     idea: '想法梳理',
-    task: '任务整理'
+    task: '任务整理',
+    health: '健康记录'
   };
   const IDEA_STAGE_LABELS = { seed: '种子', exploring: '发散中', validating: '验证中', actionable: '可行动' };
   const TASK_PRIORITY_LABELS = { high: '高优先级', medium: '中优先级', low: '低优先级' };
@@ -446,6 +447,7 @@
     if (entry.processing_mode === 'save') return MODE_LABELS.save;
     if (agentId === 'idea') return '想法整理';
     if (agentId === 'task') return '任务整理';
+    if (agentId === 'health') return '健康记录';
     return MODE_LABELS[entry.processing_mode] || entry.processing_mode;
   }
 
@@ -1094,6 +1096,32 @@
     return section;
   }
 
+  function healthSection(analysis) {
+    const metrics = Array.isArray(analysis.metrics) ? analysis.metrics : [];
+    const section = el('section', { class: 'detail-section health-detail' });
+    const head = el('div', { class: 'expert-block-head' });
+    head.append(el('h4', { text: '健康指标' }));
+    if (metrics.length) head.append(badge(`${metrics.length} 项`, 'cat'));
+    section.append(head);
+    if (metrics.length) {
+      const list = el('div', { class: 'metric-list' });
+      for (const metric of metrics) {
+        const row = el('div', { class: 'metric-row' });
+        row.append(el('span', { class: 'metric-label', text: metric.label }));
+        row.append(el('strong', { class: 'metric-value', text: `${metric.value} ${metric.unit}`.trim() }));
+        list.append(row);
+      }
+      section.append(list);
+    }
+    section.append(
+      el('p', {
+        class: 'muted small',
+        text: '健康数据只保存在本机；v0 只识别指标，不做云端分析或医疗建议。'
+      })
+    );
+    return section;
+  }
+
   function renderEntryDetail() {
     const entry = state.entry;
     if (!entry) return;
@@ -1176,15 +1204,18 @@
     const isKnowledge = agentId === 'knowledge';
     const isIdea = agentId === 'idea';
     const isTask = agentId === 'task';
+    const isHealth = agentId === 'health';
     if (!entry.deleted_at) {
       if (entry.status !== 'processing') {
         if (!isKnowledge) {
           const noun = isTask ? '任务' : '想法';
+          const readyLabel = isHealth ? '重新识别指标' : `重新整理${noun}`;
+          const idleLabel = isHealth ? '识别指标' : `整理${noun}`;
           actions.append(
             el('button', {
               class: 'btn btn-primary btn-sm',
               type: 'button',
-              text: entry.status === 'ready' ? `重新整理${noun}` : `整理${noun}`,
+              text: entry.status === 'ready' ? readyLabel : idleLabel,
               onclick: () => processEntry('full')
             })
           );
@@ -1266,6 +1297,10 @@
 
     if (isTask && (Array.isArray(entry.analysis?.tasks) || entry.analysis?.review_summary)) {
       body.append(taskSection(entry.analysis));
+    }
+
+    if (isHealth && Array.isArray(entry.analysis?.metrics)) {
+      body.append(healthSection(entry.analysis));
     }
 
     if (entry.summary) {

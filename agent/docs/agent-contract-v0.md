@@ -1,17 +1,18 @@
 # 专家 Agent 契约 v0（讨论稿）
 
-> 状态：v0 部分实现。`agents` / `agent_runs` 表、内置专家登记，以及知识管家、想法教练和任务回顾管家的运行轨迹已经落地；自动路由、完整审批队列和 case 仍为讨论稿。
+> 状态：v0 部分实现。`agents` / `agent_runs` 表、内置专家登记，以及知识管家、想法教练、任务回顾管家和健康助手 v0 的运行轨迹已经落地；自动路由、完整审批队列和 case 仍为讨论稿。
 
 当前实现：
 
-- `entries.agent_id`：每条内容归属一个专家，默认 `knowledge`；采集时可用可选字段 `agentId` 指定，但只接受已登记且已启用的专家。列表、状态统计和 bootstrap 支持 `agent_id` 过滤；worker 与每周分析只处理 `knowledge` 条目。Web UI 的知识视图固定请求 `agent_id=knowledge`，采集页可以选择专家（当前只有知识管家启用）。
+- `entries.agent_id`：每条内容归属一个专家，默认 `knowledge`；采集时可用可选字段 `agentId` 指定，但只接受已登记且已启用的专家。列表、状态统计和 bootstrap 支持 `agent_id` 过滤；worker 与每周分析只处理 `knowledge` 条目。Web UI 的知识视图固定请求 `agent_id=knowledge`，采集页可以选择四个内置专家。worker 处理 `knowledge / idea / task / health` 条目；每周分析仍只处理 `knowledge` 条目。
 - `agents`：登记 `id / name / domain / enabled / scope / input_schema / output_schema / escalation / prompt_version`。
 - `agent_runs`：记录 `entry_id / agent_id / task / status / input_summary / output / error / model / prompt_version / duration_ms`。
 - 接口：`GET /api/agents`、`GET /api/runs`、`GET /api/runs/:id`，条目详情附带最近 20 条 `agent_runs`。
 - 全局收件箱 v0：`GET /api/inbox` 汇总所有专家 `pending / processing` 的条目和 `pending` 提案；`GET /api/status` 同时返回全局收件箱计数，供侧栏徽标使用。审批仍复用 `POST /api/proposals/:id/approve|reject`，暂不包含「修改后批准」和 `needs_user` 运行结果。
-- 内置专家：`knowledge`、`idea` 和 `task` 已启用；`health` 先登记为未启用，接口和契约稳定后再实现。
+- 内置专家：`knowledge`、`idea`、`task` 和 `health` 均已启用。
 - 想法教练 v0：worker 用 `idea.v1` 提示词处理想法条目，输出 `refined_statement / assumptions / questions / next_steps / stage / tags`；标题、摘要和标签写入条目字段，其余存入 `analysis_json`。想法条目不写知识分类，每周分析和知识视图都不会处理它们。
 - 任务回顾管家 v0：worker 用 `task.v1` 提示词处理任务条目，输出 `tasks[]`（标题、截止日期、优先级、下一步）和 `review_summary`；标题、摘要和标签写入条目字段，其余存入 `analysis_json`。任务条目不写知识分类，也不会进入每周分析和知识视图。
+- 健康助手 v0：`health.local.v1` 只在本机用规则提取睡眠、体重、运动时长、距离、步数和心率等常见指标，输出 `metrics[]`（类型、名称、数值、单位）和摘要，存入 `analysis_json` 并标记 `local_only: true`。v0 不调用模型、不发送原文、不做云端分析或医疗建议；健康条目不写知识分类，也不会进入每周分析和知识视图。云端聚合分析留待后续版本，届时只发送聚合或脱敏数据。
 
 ## 1. 角色
 

@@ -1,5 +1,6 @@
 import { loadConfig } from './config.js';
 import { getDb } from './db.js';
+import { extractHealthMetrics } from './health.js';
 import { llmJson } from './llm.js';
 import {
   CLASSIFY_PROMPT_VERSION,
@@ -21,6 +22,7 @@ import {
 import {
   applyEntryAnalysis,
   applyEntryClassification,
+  applyHealthAnalysis,
   applyIdeaAnalysis,
   applyTaskAnalysis,
   buildCategoryTree,
@@ -33,12 +35,16 @@ import {
   setEntryProcessing,
   setEntrySaved
 } from './store.js';
+import { syncEntryMarkdown } from './markdown.js';
+import { sleep, truncate } from './util.js';
 
-const SUPPORTED_AGENTS = ['knowledge', 'idea', 'task'];
+const SUPPORTED_AGENTS = ['knowledge', 'idea', 'task', 'health'];
+const HEALTH_PROMPT_VERSION = 'health.local.v1';
 
 function expertRunTask(agentId, mode) {
   if (agentId === 'idea') return { task: 'idea', promptVersion: IDEA_PROMPT_VERSION };
   if (agentId === 'task') return { task: 'task', promptVersion: TASK_PROMPT_VERSION };
+  if (agentId === 'health') return { task: 'health', promptVersion: HEALTH_PROMPT_VERSION };
   return {
     task: mode,
     promptVersion: mode === 'classify' ? CLASSIFY_PROMPT_VERSION : PROMPT_VERSION
@@ -77,8 +83,6 @@ function expertRequest(agentId, mode, capture) {
         system: SYSTEM_PROMPT
       };
 }
-import { syncEntryMarkdown } from './markdown.js';
-import { sleep, truncate } from './util.js';
 
 const queue = [];
 const queued = new Set();
@@ -152,7 +156,7 @@ async function analyzeEntry(id) {
     agentId,
     task: runTask.task,
     inputSummary: runInputSummary(entry),
-    model: mode === 'save' ? '' : config.llm.model,
+    model: mode === 'save' || agentId === 'health' ? '' : config.llm.model,
     promptVersion: runTask.promptVersion
   });
   const finish = (status, extra = {}) =>
@@ -170,6 +174,37 @@ async function analyzeEntry(id) {
     } catch (err) {
       finish('failed', { error: err.message || '保存失败' });
       throw err;
+    }
+    return;
+  }
+
+  // 健康助手 v0 只在本地识别指标，不调用模型，也不发送原文。
+  if (agentId === 'health') {
+    if (!setEntryProcessing(id)) {
+      finish('cancelled', { error: '条目状态已变化，未开始处理' });
+      return;
+    }
+    try {
+      const { metrics, summary } = extractHealthMetrics(entry.content?.text || '');
+      const applied = applyHealthAnalysis(id, { metrics, summary });
+      if (!applied) {
+        finish('cancelled', { error: '条目已删除或状态已变化' });
+        return;
+      }
+      finish('done', {
+        output: {
+          metric_count: metrics.length,
+          metrics: metrics.map((metric) => `${metric.label}:${metric.value}${metric.unit}`)
+        }
+      });
+      try {
+        syncEntryMarkdown(id);
+      } catch (err) {
+        console.error(`[worker] Markdown 导出失败 ${id}: ${err.message}`);
+      }
+    } catch (err) {
+      failIfStillProcessing(id, err.message || '健康指标识别失败');
+      finish('failed', { error: err.message || '健康指标识别失败' });
     }
     return;
   }
@@ -287,7 +322,7 @@ export function startWorker() {
   resetStaleProcessing();
   const rows = getDb()
     .prepare(
-      "SELECT id FROM entries WHERE status = 'pending' AND deleted_at IS NULL AND agent_id IN ('knowledge', 'idea', 'task')"
+      "SELECT id FROM entries WHERE status = 'pending' AND deleted_at IS NULL AND agent_id IN ('knowledge', 'idea', 'task', 'health')"
     )
     .all();
   for (const row of rows) enqueue(row.id);
