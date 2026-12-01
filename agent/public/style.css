@@ -705,6 +705,7 @@ a:hover {
 .select,
 input[type="text"],
 input[type="password"],
+input[type="search"],
 input[type="date"],
 textarea {
   border: 1px solid var(--line-strong);
@@ -1207,6 +1208,32 @@ textarea:focus {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.case-picker-filter {
+  width: 100%;
+  margin: 8px 0;
+}
+
+.entry-case-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.entry-case-add select {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 7px 10px;
+  outline: 0;
+}
+
+.entry-case-add select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .case-chip {
