@@ -631,9 +631,14 @@ async function handleRoutingStats(req, res, url) {
   sendOk(res, store.getRoutingStats({ days: query.days }));
 }
 
-async function handleCases(req, res, method) {
+async function handleCases(req, res, url, method) {
   if (method === 'GET') {
-    sendOk(res, { cases: store.listCases() });
+    const query = parseQuery(url);
+    const status = String(query.status || '');
+    if (status && !['open', 'archived'].includes(status)) {
+      throw new HttpError(400, 'bad_status', '案例状态无效');
+    }
+    sendOk(res, { cases: store.listCases({ status }) });
     return;
   }
   const body = await readJson(req);
@@ -1338,7 +1343,7 @@ async function route(req, res) {
   if (method === 'GET' && pathname === '/api/routing/stats') return handleRoutingStats(req, res, url);
   if (method === 'GET' && pathname === '/api/inbox') return handleInbox(req, res, url);
   if (pathname === '/api/cases') {
-    if (method === 'GET' || method === 'POST') return handleCases(req, res, method);
+    if (method === 'GET' || method === 'POST') return handleCases(req, res, url, method);
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');
   }
   if (method === 'GET' && pathname === '/api/activity') return handleActivity(req, res, url);

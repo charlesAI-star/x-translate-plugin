@@ -66,6 +66,7 @@
     inboxCounts: null,
     expert: '',
     caseId: '',
+    caseFilter: 'open',
     expandedCategories: loadExpandedCategories(),
     knowledgeOpen: false,
     entry: null,
@@ -1576,6 +1577,7 @@
     });
     const head = el('div', { class: 'case-card-head' });
     head.append(el('h3', { text: item.title }));
+    if (item.status === 'archived') head.append(badge('已归档', 'cat'));
     head.append(badge(`${item.entry_count} 条`, 'cat'));
     card.append(head);
     if (item.question) card.append(el('p', { class: 'muted small', text: item.question }));
@@ -1897,7 +1899,7 @@
     content.append(el('div', { class: 'skeleton', style: 'height:140px' }));
     let data;
     try {
-      data = await api('/api/cases');
+      data = await api(`/api/cases?status=${encodeURIComponent(state.caseFilter)}`);
     } catch (err) {
       clear(content);
       content.append(
@@ -1978,14 +1980,38 @@
     });
     content.append(form);
 
+    const filterRow = el('div', { class: 'task-brief-actions case-filter' });
+    for (const [value, label] of [
+      ['open', '进行中'],
+      ['archived', '已归档']
+    ]) {
+      const button = el('button', {
+        class: `btn btn-sm ${state.caseFilter === value ? 'btn-primary' : 'btn-ghost'}`,
+        type: 'button',
+        text: label
+      });
+      button.addEventListener('click', () => {
+        if (state.caseFilter === value) return;
+        state.caseFilter = value;
+        renderCasesView();
+      });
+      filterRow.append(button);
+    }
+    content.append(filterRow);
+
     const cases = data.cases || [];
     if (!cases.length) {
       content.append(
         el(
           'div',
           { class: 'empty' },
-          el('h3', { text: '还没有案例' }),
-          el('p', { text: '创建一个案例，然后把知识、想法、任务或健康记录加入进去。' })
+          el('h3', { text: state.caseFilter === 'archived' ? '还没有归档案例' : '没有进行中的案例' }),
+          el('p', {
+            text:
+              state.caseFilter === 'archived'
+                ? '在案例页把不再活跃的案例归档，之后可以在这里恢复。'
+                : '创建一个案例，然后把知识、想法、任务或健康记录加入进去。'
+          })
         )
       );
       return;
@@ -2026,12 +2052,31 @@
         el(
           'div',
           {},
-          el('h2', { text: item.title }),
+          el('h2', {}, item.title, item.status === 'archived' ? badge('已归档', 'cat') : null),
           el('p', { text: item.question || '围绕这个案例集中查看各专家的内容。' })
         ),
         el(
           'div',
           { class: 'page-actions' },
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            text: item.status === 'archived' ? '恢复案例' : '归档案例',
+            onclick: async (event) => {
+              const button = event.currentTarget;
+              button.disabled = true;
+              await run(async () => {
+                const next = item.status === 'archived' ? 'open' : 'archived';
+                await api(`/api/cases/${encodeURIComponent(item.id)}`, {
+                  method: 'PATCH',
+                  body: { status: next }
+                });
+                toast(next === 'archived' ? '案例已归档' : '案例已恢复');
+                renderCaseView(item.id);
+              });
+              button.disabled = false;
+            }
+          }),
           el('button', {
             class: 'btn btn-sm',
             type: 'button',
