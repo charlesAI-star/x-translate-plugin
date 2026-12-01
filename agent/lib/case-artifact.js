@@ -6,9 +6,10 @@ import {
   CASE_ARTIFACT_SYSTEM_PROMPT,
   caseArtifactPrompt
 } from './prompts.js';
+import { getNotesForEntries, listEntryQuestionAnswers } from './store.js';
 import { truncate } from './util.js';
 
-function promptEntry(entry) {
+function promptEntry(entry, notes = []) {
   const agentId = entry.agent_id || 'knowledge';
   const analysis = entry.analysis || {};
   const base = {
@@ -34,6 +35,16 @@ function promptEntry(entry) {
     base.tags = Array.isArray(entry.tags) ? entry.tags.slice(0, 8) : [];
     base.key_points = (Array.isArray(analysis.key_points) ? analysis.key_points : []).slice(0, 5);
   }
+  base.notes = (Array.isArray(notes) ? notes : [])
+    .slice(-3)
+    .map((note) => truncate(String(note.body || '').trim(), 400))
+    .filter(Boolean);
+  base.question_answers = listEntryQuestionAnswers(entry.id, agentId)
+    .slice(-3)
+    .map((item) => ({
+      question: truncate(String(item.question || '').trim(), 300),
+      answer: truncate(String(item.answer || '').trim(), 300)
+    }));
   return base;
 }
 
@@ -41,9 +52,11 @@ function promptEntry(entry) {
 export function buildCaseArtifactPrompt(item) {
   const entries = (Array.isArray(item.entries) ? item.entries : []).filter((entry) => !entry.deleted_at);
   const healthEntryCount = entries.filter((entry) => (entry.agent_id || 'knowledge') === 'health').length;
-  const promptEntries = entries
-    .filter((entry) => (entry.agent_id || 'knowledge') !== 'health')
-    .map(promptEntry);
+  const modelEntries = entries.filter((entry) => (entry.agent_id || 'knowledge') !== 'health');
+  const notesByEntry = getNotesForEntries(modelEntries.map((entry) => entry.id));
+  const promptEntries = modelEntries.map((entry) =>
+    promptEntry(entry, notesByEntry.get(entry.id) || [])
+  );
   return {
     promptEntries,
     healthEntryCount,

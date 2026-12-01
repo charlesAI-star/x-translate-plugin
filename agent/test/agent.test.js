@@ -1601,6 +1601,25 @@ test('case artifacts summarize non-health entries and keep health content local'
       }
     });
     await waitStatus(healthId, ['ready']);
+    await api(`/api/entries/${encodeURIComponent(knowledgeId)}/notes`, {
+      method: 'POST',
+      body: { body: '这是用户写下的案例笔记。' }
+    });
+    store.createProposal({
+      id: 'proposal-case-artifact-1',
+      type: 'agent_question',
+      payload: {
+        entry_id: knowledgeId,
+        agent_id: 'knowledge',
+        question: '这个案例优先看什么？',
+        options: ['先看知识', '先看健康']
+      }
+    });
+    store.resolveProposal('proposal-case-artifact-1', 'approved', { answer: '先看知识' });
+    await api(`/api/entries/${encodeURIComponent(healthId)}/notes`, {
+      method: 'POST',
+      body: { body: '健康私密笔记不应进入纪要。' }
+    });
 
     const created = await api('/api/cases', {
       method: 'POST',
@@ -1627,17 +1646,21 @@ test('case artifacts summarize non-health entries and keep health content local'
 
     const generated = await api(`/api/cases/${caseId}/artifact`, { method: 'POST', body: {} });
     assert.equal(generated.status, 201);
-    assert.equal(generated.data.artifact.prompt_version, 'case.v1');
+    assert.equal(generated.data.artifact.prompt_version, 'case.v2');
     assert.equal(generated.data.artifact.model, 'mock');
     assert.equal(generated.data.artifact.content.summary, '案例纪要摘要。');
     assert.equal(generated.data.case.artifact.id, generated.data.artifact.id);
 
     assert.equal(prompts.length, 1);
     assert.match(prompts[0], /完整分析标题/);
+    assert.match(prompts[0], /这是用户写下的案例笔记。/);
+    assert.match(prompts[0], /这个案例优先看什么？/);
+    assert.match(prompts[0], /先看知识/);
     assert.match(prompts[0], /"health_entry_count": 1/);
     assert.ok(!prompts[0].includes('72.3'));
     assert.ok(!prompts[0].includes('体重'));
     assert.ok(!prompts[0].includes('睡眠'));
+    assert.ok(!prompts[0].includes('健康私密笔记不应进入纪要。'));
 
     const brief = await api(`/api/cases/${caseId}/brief`);
     assert.match(brief.data.markdown, /## 专家纪要/);
@@ -1673,6 +1696,7 @@ test('case artifacts summarize non-health entries and keep health content local'
     await api(`/api/cases/${caseId}`, { method: 'DELETE' });
   } finally {
     setMockHandler(defaultMockHandler);
+    getDb().prepare('DELETE FROM proposals WHERE id = ?').run('proposal-case-artifact-1');
     await purgeEntry(knowledgeId);
     await purgeEntry(healthId);
   }
