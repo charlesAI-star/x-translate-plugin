@@ -16,6 +16,7 @@ import { ingestCapture } from './lib/ingest.js';
 import { buildCaseBrief } from './lib/case-brief.js';
 import { generateCaseArtifact } from './lib/case-artifact.js';
 import { convertIdeaToTask } from './lib/idea-convert.js';
+import { convertArtifactItem } from './lib/case-artifact-convert.js';
 import { buildAssistantBrief } from './lib/assistant-brief.js';
 import * as store from './lib/store.js';
 import {
@@ -733,6 +734,24 @@ async function handleCaseArtifact(req, res, id) {
   }
 }
 
+async function handleCaseArtifactConvert(req, res, id) {
+  const body = await readJson(req);
+  const kind = String(body.kind || '');
+  const index = Number(body.index);
+  let result;
+  try {
+    if (!['next_step', 'open_question'].includes(kind)) {
+      throw Object.assign(new Error('未知的纪要条目类型'), { code: 'bad_kind' });
+    }
+    result = convertArtifactItem(id, kind, index);
+  } catch (err) {
+    const status = ['entry_in_trash'].includes(err.code) ? 409 : err.code === 'not_found' ? 404 : 400;
+    throw new HttpError(status, err.code || 'bad_request', err.message);
+  }
+  if (!result) throw new HttpError(404, 'not_found', '案例不存在');
+  sendOk(res, result);
+}
+
 function categoriesPayload() {
   return {
     tree: store.buildCategoryTree(),
@@ -1303,6 +1322,11 @@ async function route(req, res) {
   match = pathname.match(/^\/api\/cases\/([^/]+)\/brief$/);
   if (match) {
     if (method === 'GET') return handleCaseBrief(req, res, entryIdFromPath(match[1]));
+    throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  }
+  match = pathname.match(/^\/api\/cases\/([^/]+)\/artifact\/convert$/);
+  if (match) {
+    if (method === 'POST') return handleCaseArtifactConvert(req, res, entryIdFromPath(match[1]));
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');
   }
   match = pathname.match(/^\/api\/cases\/([^/]+)\/artifact$/);
