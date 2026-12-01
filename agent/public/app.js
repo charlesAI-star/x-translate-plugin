@@ -2329,29 +2329,61 @@
         text: candidates.length ? '选择要加入案例的内容，列表按最近更新排序。' : '没有可添加的内容。'
       })
     );
+    const filter = el('input', {
+      type: 'search',
+      class: 'case-picker-filter',
+      placeholder: '筛选标题、摘要或专家…',
+      'aria-label': '筛选内容'
+    });
+    filter.disabled = !candidates.length;
+    body.append(filter);
     const list = el('div', { class: 'case-picker-list' });
-    for (const entry of candidates) {
-      const row = el('button', { class: 'case-picker-row', type: 'button' });
-      row.append(el('span', { class: 'case-picker-title', text: entry.title || '未命名内容' }));
-      row.append(statusBadge(entry.status));
-      row.append(badge(agentName(entry.agent_id || KNOWLEDGE_AGENT), 'agent'));
-      row.addEventListener('click', async () => {
-        row.disabled = true;
-        try {
-          await api(`/api/cases/${encodeURIComponent(item.id)}/entries`, {
-            method: 'POST',
-            body: { entry_id: entry.id }
-          });
-          closeDialog(dialog);
-          renderCaseView(item.id);
-        } catch (err) {
-          row.disabled = false;
-          notifyError(err);
-        }
-      });
-      list.append(row);
-    }
-    body.append(list);
+    const empty = el('p', { class: 'muted small hidden', text: '没有匹配的内容。' });
+    const renderList = (query) => {
+      const q = String(query || '').trim().toLowerCase();
+      clear(list);
+      const matched = q
+        ? candidates.filter((entry) => {
+            const haystack = [
+              entry.title,
+              entry.summary,
+              entry.agent_id ? agentName(entry.agent_id) : '',
+              entry.category_l1_name,
+              entry.category_l2_name,
+              ...(entry.tags || [])
+            ]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase();
+            return haystack.includes(q);
+          })
+        : candidates;
+      for (const entry of matched) {
+        const row = el('button', { class: 'case-picker-row', type: 'button' });
+        row.append(el('span', { class: 'case-picker-title', text: entry.title || '未命名内容' }));
+        row.append(statusBadge(entry.status));
+        row.append(badge(agentName(entry.agent_id || KNOWLEDGE_AGENT), 'agent'));
+        row.addEventListener('click', async () => {
+          row.disabled = true;
+          try {
+            await api(`/api/cases/${encodeURIComponent(item.id)}/entries`, {
+              method: 'POST',
+              body: { entry_id: entry.id }
+            });
+            closeDialog(dialog);
+            renderCaseView(item.id);
+          } catch (err) {
+            row.disabled = false;
+            notifyError(err);
+          }
+        });
+        list.append(row);
+      }
+      empty.classList.toggle('hidden', !(q && candidates.length && !matched.length));
+    };
+    filter.addEventListener('input', () => renderList(filter.value));
+    renderList('');
+    body.append(list, empty);
   }
 
   function entryCaseSection(entry) {
@@ -2379,9 +2411,56 @@
     } else {
       section.append(el('p', { class: 'muted small', text: '还没有加入任何案例。' }));
     }
-    section.append(
-      el('p', { class: 'muted small', text: '在案例页面点「添加内容」，可以把这条内容放进案例。' })
-    );
+    if (!entry.deleted_at) {
+      const form = el('form', { class: 'entry-case-add' });
+      const select = el('select', { 'aria-label': '选择要加入的案例' });
+      select.append(new Option('加载案例中…', ''));
+      select.disabled = true;
+      const addBtn = el('button', { class: 'btn btn-sm', type: 'submit', text: '加入案例' });
+      addBtn.disabled = true;
+      form.append(select, addBtn);
+      section.append(form);
+      api('/api/cases?status=open')
+        .then((data) => {
+          if (!select.isConnected) return;
+          const attached = new Set(items.map((item) => item.id));
+          const available = (data.cases || []).filter((item) => !attached.has(item.id));
+          while (select.options.length) select.remove(0);
+          if (!available.length) {
+            select.append(new Option('没有可加入的案例', ''));
+            return;
+          }
+          select.append(new Option('选择案例…', ''));
+          for (const item of available) select.append(new Option(item.title, item.id));
+          select.disabled = false;
+          addBtn.disabled = false;
+        })
+        .catch(() => {
+          if (!select.isConnected) return;
+          while (select.options.length) select.remove(0);
+          select.append(new Option('案例加载失败', ''));
+        });
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const caseId = select.value;
+        if (!caseId) {
+          toast('先选择一个案例', 'error');
+          return;
+        }
+        addBtn.disabled = true;
+        await run(async () => {
+          await api(`/api/cases/${encodeURIComponent(caseId)}/entries`, {
+            method: 'POST',
+            body: { entry_id: entry.id }
+          });
+          toast('已加入案例');
+          const data = await api(`/api/entries/${encodeURIComponent(entry.id)}`);
+          state.entry = data.entry;
+          renderEntryDetail();
+        });
+        addBtn.disabled = false;
+      });
+    }
     return section;
   }
 
