@@ -1,0 +1,140 @@
+# 专家 Agent 契约 v0（讨论稿）
+
+> 状态：讨论稿，尚未实现。目标是用最小契约支持「主助理 + 专家 agent + 结构化协作空间」，后续按实际需要逐步加字段。
+
+## 1. 角色
+
+- **主助理**：负责路由、编排、汇总、兜底，不承担所有领域分析。
+- **专家 agent**：在明确范围内处理一类内容，输出结构化结果。
+- **case**：跨领域任务的共享工作区，显式创建，不是 agent 自由群聊。
+- **信封**：所有入口统一后的输入结构。
+
+## 2. Agent 登记字段 v0
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 稳定标识，如 `knowledge` |
+| `name` | 展示名，如「知识管家」 |
+| `domain` | 领域，如 knowledge / idea / health |
+| `enabled` | 是否启用 |
+| `scope` | 接受什么、不接受什么 |
+| `input_schema` | 必需字段和内容类型 |
+| `output_schema` | 输出结构版本 |
+| `escalation` | 升级条件 |
+| `prompt_version` | 提示词版本 |
+| `created_at` / `updated_at` | 时间戳 |
+
+后续再加：`tools`、`memory_scope`、`personality`、`model`、`budget`、`schedule`、`tests`。
+
+## 3. 输入契约
+
+统一信封至少包含：
+
+- `id`、`source`（channel / connector）、`content_type`
+- `text`、`url`、`media[]`、`structured`
+- `captured_at`、`raw`、`hash`
+- 可选：`user_mode`（knowledge / idea / health / task）、`language`、`metadata`
+
+Agent 只声明自己需要的字段，核心层负责校验和补全。Agent 不应直接读取未声明的数据。
+
+## 4. 输出契约
+
+```json
+{
+  "agent_id": "knowledge",
+  "status": "done | out_of_scope | low_confidence | needs_user | failed",
+  "summary": "一句话结论",
+  "result": {},
+  "confidence": 0.0,
+  "citations": [],
+  "proposed_actions": [],
+  "questions": [],
+  "escalation": { "reason": "", "suggested_agent": "" },
+  "meta": { "prompt_version": "", "model": "", "tokens": 0, "latency_ms": 0 }
+}
+```
+
+规则：
+
+- `done`：`result` 必须符合该 agent 的 `output_schema`。
+- `out_of_scope`：必须给出原因和建议的 agent。
+- `low_confidence`：给出原因或需要用户确认的问题。
+- `needs_user`：进入审批队列，等待明确决定。
+- `failed`：给出错误码和是否可重试。
+- 所有副作用（删除、合并、发消息、建日程）只能作为 `proposed_actions`，审批后才执行。
+
+## 5. 升级规则
+
+- `out_of_scope`：最多退回一次，由主助理重新路由。
+- `low_confidence`：交给用户确认，或由主助理补充上下文后再试一次。
+- `needs_user`：进入审批队列。
+- `failed`：按重试策略处理，超过次数进入死信并通知用户。
+- Agent 之间不直接调用；所有跨 agent 协作经过主助理或 case。
+
+## 6. 三个 v0 示例
+
+### 知识管家
+
+```text
+scope: 文章、链接、推文、摘录、图片说明
+input: text / url / media / source
+output: { summary, category, tags, key_points, related, citations }
+escalation: out_of_scope | low_confidence | needs_user
+```
+
+### 想法教练
+
+```text
+scope: 个人想法、灵感、假设、待验证的点子
+input: text / media / source / user_mode=idea
+output: { refined_statement, assumptions, questions, next_steps, stage, related }
+escalation: out_of_scope | needs_user
+```
+
+### 任务 / 回顾管家
+
+```text
+scope: 行动项、截止日期、项目、周回顾
+input: text / structured / user_mode=task
+output: { tasks[], priorities, reminders, review_summary }
+escalation: needs_user
+```
+
+## 7. 行为配置（v1）
+
+性格是行为配置，不是独立记忆。建议字段：
+
+- `tone`：严谨 / 探索 / 温和 / 直接
+- `proactivity`：被动 / 定时 / 重要事项提醒
+- `questioning_depth`：不问 / 少量追问 / 深度追问
+- `risk_tolerance`：保守 / 平衡 / 激进
+- `citation_strictness`：必须引用 / 可选
+- `verbosity`：简短 / 标准 / 详细
+
+所有 agent 共享个人档案和原始数据，只是看数据的角度不同。
+
+## 8. 权限与记忆（v1）
+
+- 共享长期档案 + 各领域记忆。
+- Agent 只能访问 `memory_scope` 和 `tools` 声明的数据。
+- 健康、金融等敏感领域默认更严格，云端分析只发送聚合或脱敏数据。
+- 每次运行记录输入引用、工具调用、输出来源，便于审计和重放。
+
+## 9. 版本与测试
+
+- `contract_version` 与 `prompt_version` 分开记录。
+- 优先做加法式变更；破坏性变更需要迁移说明。
+- 每个 agent 维护一组 golden cases，覆盖正常、边界、越界、低置信度。
+- 跟踪路由准确率、退回率、审批率、单条成本、耗时。
+
+## 10. 待定问题
+
+- `output_schema` 用 JSON Schema 还是轻量字段校验？
+- 置信度如何校准，是否需要人工标注样本？
+- 每个 agent 是否独立配置模型和预算？
+- 引用格式如何统一（URL / 条目 ID / 时间范围）？
+- case 中的共享产物用什么结构？
+
+---
+
+相关文档：[路由与升级规则 v0](routing-v0.md)
