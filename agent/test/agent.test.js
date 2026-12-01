@@ -2138,6 +2138,60 @@ test('case notes stay local, appear in the brief and never reach the model', asy
   }
 });
 
+test('cases can be archived, filtered and restored locally', async () => {
+  const created = await api('/api/cases', {
+    method: 'POST',
+    body: { title: '归档验证案例' }
+  });
+  const caseId = created.data.case.id;
+  const other = await api('/api/cases', {
+    method: 'POST',
+    body: { title: '保持进行中' }
+  });
+  const otherId = other.data.case.id;
+  try {
+    const openList = await api('/api/cases?status=open');
+    assert.ok(openList.data.cases.some((item) => item.id === caseId));
+    assert.ok(openList.data.cases.some((item) => item.id === otherId));
+
+    const archived = await api(`/api/cases/${caseId}`, {
+      method: 'PATCH',
+      body: { status: 'archived' }
+    });
+    assert.equal(archived.status, 200);
+    assert.equal(archived.data.case.status, 'archived');
+    assert.equal((await api(`/api/cases/${caseId}`)).data.case.status, 'archived');
+
+    const archivedList = await api('/api/cases?status=archived');
+    assert.ok(archivedList.data.cases.some((item) => item.id === caseId));
+    assert.ok(!archivedList.data.cases.some((item) => item.id === otherId));
+    const openAfter = await api('/api/cases?status=open');
+    assert.ok(!openAfter.data.cases.some((item) => item.id === caseId));
+
+    // 不带筛选时保持原行为，返回全部案例。
+    const all = await api('/api/cases');
+    assert.ok(all.data.cases.some((item) => item.id === caseId));
+
+    // 助理首页只汇总进行中的案例。
+    const overview = await api('/api/assistant');
+    assert.ok(!overview.data.cases.some((item) => item.id === caseId));
+
+    const bad = await api('/api/cases?status=paused');
+    assert.equal(bad.status, 400);
+    assert.equal(bad.data.error.code, 'bad_status');
+
+    const restored = await api(`/api/cases/${caseId}`, {
+      method: 'PATCH',
+      body: { status: 'open' }
+    });
+    assert.equal(restored.data.case.status, 'open');
+    assert.ok((await api('/api/cases?status=open')).data.cases.some((item) => item.id === caseId));
+  } finally {
+    await api(`/api/cases/${caseId}`, { method: 'DELETE' });
+    await api(`/api/cases/${otherId}`, { method: 'DELETE' });
+  }
+});
+
 test('assistant overview aggregates inbox, cases and recent runs', async () => {
   const created = await api('/ingest', {
     method: 'POST',

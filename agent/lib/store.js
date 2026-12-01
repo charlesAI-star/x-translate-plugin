@@ -743,7 +743,7 @@ export function getRoutingStats({ days = 30 } = {}) {
 export function getAssistantOverview() {
   const db = getDb();
   const inbox = getInbox({ limit: 5 });
-  const cases = listCases();
+  const cases = listCases({ status: 'open' });
   const runs = listAgentRuns({ limit: 5 });
   const stats = getStats();
   const today = formatDateLocal(new Date().toISOString());
@@ -807,11 +807,15 @@ function caseRow(row) {
   };
 }
 
-export function listCases() {
-  return getDb()
-    .prepare(`${CASE_SELECT} ORDER BY ca.updated_at DESC`)
-    .all()
-    .map(caseRow);
+export function listCases({ status = '' } = {}) {
+  const db = getDb();
+  if (status) {
+    return db
+      .prepare(`${CASE_SELECT} WHERE ca.status = ? ORDER BY ca.updated_at DESC`)
+      .all(String(status))
+      .map(caseRow);
+  }
+  return db.prepare(`${CASE_SELECT} ORDER BY ca.updated_at DESC`).all().map(caseRow);
 }
 
 export function getCase(id) {
