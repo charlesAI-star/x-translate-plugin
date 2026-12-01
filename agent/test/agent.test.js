@@ -1167,6 +1167,88 @@ test('assistant home groups ideas by stage for follow-up', async () => {
   }
 });
 
+test('idea follow-up can be snoozed, archived and restored', async () => {
+  const id = 'x:tweet:idea-followup-state-1';
+  const knowledgeId = 'x:tweet:idea-followup-not-idea-1';
+  const baseline = (await api('/api/assistant')).data.ideas.counts;
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(id, '值得验证的想法：先做最小个人助理。', 'full'),
+        agentId: 'idea'
+      }
+    });
+    await waitStatus(id, ['ready']);
+
+    const active = (await api('/api/assistant')).data.ideas;
+    assert.equal(active.counts.total, baseline.total + 1);
+    assert.ok(active.groups.flatMap((group) => group.items).some((item) => item.entry_id === id));
+
+    const snoozed = await api(`/api/entries/${encodeURIComponent(id)}/idea/follow-up`, {
+      method: 'POST',
+      body: { action: 'snooze' }
+    });
+    assert.equal(snoozed.status, 200);
+    assert.equal(snoozed.data.entry.analysis.follow_up.archived, false);
+    assert.ok(snoozed.data.entry.analysis.follow_up.snoozed_until > new Date().toISOString());
+
+    const afterSnooze = (await api('/api/assistant')).data.ideas;
+    assert.equal(afterSnooze.counts.total, baseline.total);
+    assert.equal(afterSnooze.counts.hidden, baseline.hidden + 1);
+    assert.match(afterSnooze.summary, /已暂缓或归档/);
+
+    // 重新整理后跟进状态保留。
+    const reprocess = await api(`/api/entries/${encodeURIComponent(id)}/process`, {
+      method: 'POST',
+      body: { mode: 'full' }
+    });
+    assert.equal(reprocess.status, 200);
+    const reanalyzed = await waitStatus(id, ['ready']);
+    assert.ok(reanalyzed.analysis.follow_up.snoozed_until);
+
+    const archived = await api(`/api/entries/${encodeURIComponent(id)}/idea/follow-up`, {
+      method: 'POST',
+      body: { action: 'archive' }
+    });
+    assert.equal(archived.status, 200);
+    assert.equal(archived.data.entry.analysis.follow_up.archived, true);
+    assert.equal((await api('/api/assistant')).data.ideas.counts.total, baseline.total);
+
+    const restored = await api(`/api/entries/${encodeURIComponent(id)}/idea/follow-up`, {
+      method: 'POST',
+      body: { action: 'restore' }
+    });
+    assert.equal(restored.status, 200);
+    assert.equal(restored.data.entry.analysis.follow_up.archived, false);
+    assert.equal(restored.data.entry.analysis.follow_up.snoozed_until, null);
+    const afterRestore = (await api('/api/assistant')).data.ideas;
+    assert.equal(afterRestore.counts.total, baseline.total + 1);
+    assert.equal(afterRestore.counts.hidden, baseline.hidden);
+
+    const invalid = await api(`/api/entries/${encodeURIComponent(id)}/idea/follow-up`, {
+      method: 'POST',
+      body: { action: 'later' }
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.data.error.code, 'bad_action');
+
+    await api('/ingest', {
+      method: 'POST',
+      body: capture(knowledgeId, '不是想法的内容。', 'save')
+    });
+    const notIdea = await api(`/api/entries/${encodeURIComponent(knowledgeId)}/idea/follow-up`, {
+      method: 'POST',
+      body: { action: 'snooze' }
+    });
+    assert.equal(notIdea.status, 400);
+    assert.equal(notIdea.data.error.code, 'not_idea');
+  } finally {
+    await purgeEntry(id);
+    await purgeEntry(knowledgeId);
+  }
+});
+
 test('assistant home aggregates local health trends', async () => {
   const ids = ['x:tweet:health-trend-1', 'x:tweet:health-trend-2', 'x:tweet:health-trend-3'];
   const texts = [

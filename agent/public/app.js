@@ -958,6 +958,21 @@
     }
   }
 
+  async function setIdeaFollowUpAction(entryId, action, button) {
+    if (button) button.disabled = true;
+    try {
+      const data = await api(`/api/entries/${encodeURIComponent(entryId)}/idea/follow-up`, {
+        method: 'POST',
+        body: { action }
+      });
+      return data.entry;
+    } catch (err) {
+      if (button) button.disabled = false;
+      notifyError(err);
+      return null;
+    }
+  }
+
   function taskBriefSection(tasks) {
     const section = el('section', { class: 'assistant-tasks' });
     const head = el('div', { class: 'assistant-section-head' });
@@ -1065,11 +1080,12 @@
       const list = el('div', { class: 'task-brief-list' });
       for (const item of group.items.slice(0, 5)) {
         const meta = item.next_steps?.[0] || item.questions?.[0] || item.summary || '';
-        list.append(
+        const row = el('div', { class: 'task-brief-item task-brief-item-row' });
+        row.append(
           el(
             'button',
             {
-              class: 'task-brief-item',
+              class: 'task-brief-open',
               type: 'button',
               onclick: () => openEntry(item.entry_id)
             },
@@ -1077,6 +1093,22 @@
             meta ? el('span', { class: 'task-brief-meta muted small', text: meta }) : null
           )
         );
+        const snoozeBtn = el('button', {
+          class: 'task-done-btn',
+          type: 'button',
+          title: '暂缓 7 天',
+          'aria-label': `暂缓 7 天：${item.title}`,
+          text: '暂缓'
+        });
+        snoozeBtn.onclick = async () => {
+          const updated = await setIdeaFollowUpAction(item.entry_id, 'snooze', snoozeBtn);
+          if (updated) {
+            toast('已暂缓 7 天');
+            renderAssistantView();
+          }
+        };
+        row.append(snoozeBtn);
+        list.append(row);
       }
       block.append(list);
       if (group.count > 5) block.append(el('p', { class: 'muted small', text: `还有 ${group.count - 5} 个` }));
@@ -1927,7 +1959,8 @@
     return gallery;
   }
 
-  function ideaSection(analysis) {
+  function ideaSection(entry) {
+    const analysis = entry.analysis || {};
     const section = el('section', { class: 'detail-section idea-detail' });
     const head = el('div', { class: 'expert-block-head' });
     head.append(el('h4', { text: '想法教练' }));
@@ -1950,6 +1983,43 @@
       block.append(list);
       section.append(block);
     }
+    const followUp = analysis.follow_up && typeof analysis.follow_up === 'object' ? analysis.follow_up : {};
+    const snoozed =
+      followUp.snoozed_until && followUp.snoozed_until > new Date().toISOString()
+        ? followUp.snoozed_until
+        : null;
+    const apply = async (action, button) => {
+      const updated = await setIdeaFollowUpAction(entry.id, action, button);
+      if (updated) {
+        state.entry = updated;
+        renderEntryDetail();
+        if (state.view === 'assistant') renderAssistantView();
+      }
+    };
+    const actions = el('div', { class: 'idea-followup-actions' });
+    if (followUp.archived || snoozed) {
+      const until = snoozed
+        ? new Date(snoozed).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+        : '';
+      actions.append(
+        el('span', {
+          class: 'muted small',
+          text: followUp.archived
+            ? '已归档，不再出现在想法跟进。'
+            : `已暂缓到 ${until}，期间不出现在想法跟进。`
+        })
+      );
+      const restore = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: '恢复跟进' });
+      restore.onclick = () => apply('restore', restore);
+      actions.append(restore);
+    } else {
+      const snooze = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: '暂缓 7 天' });
+      snooze.onclick = () => apply('snooze', snooze);
+      const archive = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: '不再跟进' });
+      archive.onclick = () => apply('archive', archive);
+      actions.append(snooze, archive);
+    }
+    section.append(actions);
     return section;
   }
 
@@ -2202,7 +2272,7 @@
     if (!entry.deleted_at && isKnowledge) body.append(categoryEditor(entry));
 
     if (isIdea && entry.analysis?.refined_statement) {
-      body.append(ideaSection(entry.analysis));
+      body.append(ideaSection(entry));
     }
 
     if (isTask && (Array.isArray(entry.analysis?.tasks) || entry.analysis?.review_summary)) {
