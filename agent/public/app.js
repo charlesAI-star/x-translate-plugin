@@ -150,9 +150,25 @@
     if (!node) return;
     node.textContent = message;
     node.className = `toast show ${type}`.trim();
+    // 打开的 <dialog> 位于浏览器 top layer，普通 z-index 的提示会被它盖住。
+    // 用 manual popover 把 toast 也放进 top layer，保证在设置弹窗之上可见。
+    if (typeof node.showPopover === 'function') {
+      try {
+        if (!node.matches(':popover-open')) node.showPopover();
+      } catch {
+        // 不支持 popover 时退回普通定位。
+      }
+    }
     clearTimeout(toast._timer);
     toast._timer = setTimeout(() => {
       node.className = 'toast';
+      if (typeof node.hidePopover === 'function') {
+        try {
+          node.hidePopover();
+        } catch {
+          // 已经关闭时忽略。
+        }
+      }
     }, type === 'error' ? 4200 : 2600);
   }
 

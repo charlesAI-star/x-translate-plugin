@@ -1440,8 +1440,12 @@ textarea:focus {
 
 .toast {
   position: fixed;
+  inset: auto;
   left: 50%;
   bottom: 26px;
+  margin: 0;
+  border: 0;
+  overflow: visible;
   transform: translate(-50%, 12px);
   padding: 9px 16px;
   border-radius: 10px;
