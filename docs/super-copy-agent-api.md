@@ -8,11 +8,11 @@
 - 传输：HTTP/HTTPS + JSON（UTF-8）
 - 认证：可选 `Authorization: Bearer <token>`
 - 处理模式：可选 `processingMode`（本规范 0.4 起）
-- 专家归属：可选 `agentId`（默认 `knowledge`）
+- 专家归属：可选 `agentId`（默认 `knowledge`；接收端可支持 `auto` 本地路由）
 
 > 兼容性：`processingMode` 是可选扩展字段。旧接收端可以忽略它，按自己的默认策略处理；新接收端应在缺失时使用本地默认值。
 
-> 兼容性：`agentId` 是可选扩展字段。旧接收端可以忽略它，按默认专家处理；新接收端在缺失时使用 `knowledge`，并只接受已启用专家。
+> 兼容性：`agentId` 是可选扩展字段。旧接收端可以忽略它，按默认专家处理；新接收端在缺失时使用 `knowledge`，只接受已启用专家，并可选择支持 `auto`（由接收端本地选择专家）。
 
 ---
 
@@ -105,7 +105,7 @@
 | `media` | array | 是 | 图片、视频封面等媒体；可能为空数组 |
 | `thread` | object/null | 否 | 同一作者的整串推文；只发送 2 条及以上，否则为 `null` |
 | `processingMode` | string | 否 | 本次超级复制的处理方式：`save` / `classify` / `full`；缺失时由接收端决定 |
-| `agentId` | string | 否 | 目标专家，例如 `knowledge`；缺失时接收端使用默认专家 |
+| `agentId` | string | 否 | 目标专家，例如 `knowledge`；缺失时接收端使用默认专家；`auto` 表示让支持本地路由的接收端选择专家 |
 | `client.name` | string | 是 | 固定 `x-translate-plugin` |
 | `client.version` | string | 是 | 扩展版本 |
 
@@ -259,8 +259,9 @@
 
 1. 缺失时使用接收端的默认专家（当前为 `knowledge`）。
 2. 接收端只接受已登记且已启用的专家；未知或未启用的专家应返回 `400`，不要静默改派。
-3. 同一 `id` 再次投递时不会改变已存内容的专家归属；需要改派时由用户在接收端操作。
-4. `agentId` 只决定由谁处理，不改变 `id`、原文和通用信封结构。
+3. `auto` 是可选扩展：支持本地路由的接收端会在本机选择专家，并在响应中返回实际采用的 `agentId`；不支持时按未知专家返回 `400`。
+4. 同一 `id` 再次投递时不会改变已存内容的专家归属；需要改派时由用户在接收端操作。
+5. `agentId` 只决定由谁处理，不改变 `id`、原文和通用信封结构。
 
 ---
 
@@ -291,6 +292,7 @@
 | `message` | string | 否 | 展示给用户的简短消息 |
 | `processingMode` | string | 否 | 接收端实际采用的模式，便于扩展确认 |
 | `agentId` | string | 否 | 接收端实际采用的专家，便于扩展确认 |
+| `route` | object | 否 | `auto` 路由时返回 `{ reason, signals }`，说明本地选择专家的依据 |
 
 扩展会把 `category` / `message` 拼到 toast 里；没有也能正常工作。
 

@@ -233,8 +233,13 @@ async function analyzeEntry(id) {
           return;
         }
         const fresh = getEntry(id);
-        if (!fresh || fresh.deleted_at || fresh.status !== 'processing') {
-          finish('cancelled', { error: '条目已删除或状态已变化' });
+        if (
+          !fresh ||
+          fresh.deleted_at ||
+          fresh.status !== 'processing' ||
+          (fresh.agent_id || 'knowledge') !== agentId
+        ) {
+          finish('cancelled', { error: '条目已删除、改派或状态已变化' });
           return;
         }
         const applied =

@@ -6,9 +6,12 @@ import {
   attachUploads,
   createEntryFromCapture,
   getAgent,
+  listAgents,
   prepareEntryForRetry,
+  recordEvent,
   upgradeEntryMode
 } from './store.js';
+import { routeCapture } from './router.js';
 import { enqueue } from './worker.js';
 import { atomicWrite, formatDateLocal, nowIso, safeFileId } from './util.js';
 import { syncEntryMarkdown } from './markdown.js';
@@ -22,6 +25,20 @@ function modeMessage(mode) {
   if (mode === 'save') return '已保存，稍后整理';
   if (mode === 'classify') return '已加入知识库，正在整理分类';
   return '已加入知识库，正在整理分析';
+}
+
+function autoMessage(mode, agent) {
+  return mode === 'save' ? `已保存到${agent.name}` : `已交给${agent.name}，正在整理分析`;
+}
+
+function recordAutoRoute(entryId, route, agentId) {
+  if (!route) return;
+  recordEvent({
+    entryId: String(entryId),
+    type: 'route',
+    actor: 'agent',
+    payload: { requested: 'auto', agent_id: agentId, reason: route.reason, signals: route.signals }
+  });
 }
 
 function duplicateResult(id, mode, upgraded, agentId = 'knowledge') {
@@ -65,7 +82,16 @@ export function ingestCapture(raw) {
   const capture = checked.capture;
   const config = loadConfig();
   const mode = capture.processingMode || config.processing.defaultMode || 'full';
-  const agentId = capture.agentId || 'knowledge';
+  const requestedAgent = capture.agentId || 'knowledge';
+  let agentId = requestedAgent;
+  let route = null;
+  if (requestedAgent === 'auto') {
+    const available = listAgents()
+      .filter((item) => item.enabled)
+      .map((item) => item.id);
+    route = routeCapture(capture, { available });
+    agentId = route.agentId;
+  }
   const agent = getAgent(agentId);
   if (!agent) {
     return { ok: false, error: { code: 'unknown_agent', message: `未知的专家：${agentId}` } };
@@ -81,6 +107,7 @@ export function ingestCapture(raw) {
     if (!entry) {
       createEntryFromCapture(capture, mode, agentId);
       attachUploads(capture.id, uploadIdsFromCapture(capture));
+      recordAutoRoute(capture.id, route, agentId);
       if (mode === 'save') syncSavedEntry(capture.id);
       else enqueue(capture.id);
       return duplicateResult(capture.id, mode, true, agentId);
@@ -142,6 +169,7 @@ export function ingestCapture(raw) {
       inserted = true;
       createEntryFromCapture(capture, mode, agentId);
       attachUploads(capture.id, uploadIdsFromCapture(capture));
+      recordAutoRoute(capture.id, route, agentId);
     }
   });
 
@@ -154,6 +182,7 @@ export function ingestCapture(raw) {
     agentId,
     status: mode === 'save' ? 'saved' : 'queued',
     processingMode: mode,
-    message: modeMessage(mode)
+    message: route ? autoMessage(mode, agent) : modeMessage(mode),
+    ...(route ? { route: { reason: route.reason, signals: route.signals } } : {})
   };
 }

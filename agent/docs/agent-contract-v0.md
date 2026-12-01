@@ -1,10 +1,10 @@
 # 专家 Agent 契约 v0（讨论稿）
 
-> 状态：v0 部分实现。`agents` / `agent_runs` 表、内置专家登记，以及知识管家、想法教练、任务回顾管家和健康助手 v0 的运行轨迹已经落地；案例已有显式关联工作区 v0；自动路由、完整审批队列和案例内共享产物/协作仍为讨论稿。
+> 状态：v0 部分实现。`agents` / `agent_runs` 表、内置专家登记，以及知识管家、想法教练、任务回顾管家和健康助手 v0 的运行轨迹已经落地；案例已有显式关联工作区 v0；采集页「助理推荐」已有本地规则路由 v0，条目支持手动改派；轻量分类器、数值置信度、完整审批队列和案例内共享产物/协作仍为讨论稿。
 
 当前实现：
 
-- `entries.agent_id`：每条内容归属一个专家，默认 `knowledge`；采集时可用可选字段 `agentId` 指定，但只接受已登记且已启用的专家。列表、状态统计和 bootstrap 支持 `agent_id` 过滤；worker 与每周分析只处理 `knowledge` 条目。Web UI 的知识视图固定请求 `agent_id=knowledge`，采集页可以选择四个内置专家。worker 处理 `knowledge / idea / task / health` 条目；每周分析仍只处理 `knowledge` 条目。
+- `entries.agent_id`：每条内容归属一个专家，默认 `knowledge`；采集时可用可选字段 `agentId` 指定具体专家，或设为 `auto` 让本机规则路由选择（只考虑已登记且已启用的专家）。列表、状态统计和 bootstrap 支持 `agent_id` 过滤；worker 与每周分析只处理 `knowledge` 条目。Web UI 的知识视图固定请求 `agent_id=knowledge`，采集页可以选择「助理推荐」和四个内置专家。worker 处理 `knowledge / idea / task / health` 条目；每周分析仍只处理 `knowledge` 条目。`PATCH /api/entries/:id` 带 `agent_id` 可把条目改派给其他专家：清空旧分析、重置为收件箱并重新入队，旧运行轨迹保留。
 - `agents`：登记 `id / name / domain / enabled / scope / input_schema / output_schema / escalation / prompt_version`。
 - `agent_runs`：记录 `entry_id / agent_id / task / status / input_summary / output / error / model / prompt_version / duration_ms`。
 - 接口：`GET /api/agents`、`GET /api/runs`、`GET /api/runs/:id`，条目详情附带最近 20 条 `agent_runs`。
@@ -14,7 +14,8 @@
 - 任务回顾管家 v0：worker 用 `task.v1` 提示词处理任务条目，输出 `tasks[]`（标题、截止日期、优先级、下一步）和 `review_summary`；标题、摘要和标签写入条目字段，其余存入 `analysis_json`。任务条目不写知识分类，也不会进入每周分析和知识视图。
 - 健康助手 v0：`health.local.v1` 只在本机用规则提取睡眠、体重、运动时长、距离、步数和心率等常见指标，输出 `metrics[]`（类型、名称、数值、单位）和摘要，存入 `analysis_json` 并标记 `local_only: true`。v0 不调用模型、不发送原文、不做云端分析或医疗建议；健康条目不写知识分类，也不会进入每周分析和知识视图。云端聚合分析留待后续版本，届时只发送聚合或脱敏数据。
 - 案例 v0：`cases` / `case_entries` 两张表，案例由用户显式创建，只关联已有条目，不复制、不移动、不自动生成；接口为 `GET/POST /api/cases`、`GET/PATCH/DELETE /api/cases/:id`、`POST/DELETE /api/cases/:id/entries[/:entryId]`。案例详情按条目返回内容，条目详情附带所属案例；删除案例不删除条目，彻底删除条目会级联移除关联。案例内共享产物和 agent 协作留待后续版本。
-- 主助理 v0：Web UI 默认首页通过 `GET /api/assistant` 做本地汇总，返回待处理、今日新增、案例、近 7 天运行计数，以及最近的收件箱条目、案例、运行和更新内容。「今日焦点」只是基于这些计数的规则建议。v0 不自动路由、不自动创建案例、不调用模型；自动路由和跨专家编排仍待后续版本。
+- 路由 v0：`POST /ingest` 的 `agentId: "auto"` 触发 `lib/router.js` 的本地关键词/健康指标打分，阈值 2 分，按「健康 → 任务 → 想法」优先，无候选则回落到 `knowledge`。响应附带 `route: { reason, signals }`，并写入 `route` 事件；不调用模型、不访问网络。用户也可以在条目详情里改派专家，服务端取消旧运行、清空旧分析、重置为 `inbox` 并重新入队，同时写入 `reassign` 事件。规则路由只在用户显式选择「助理推荐」时运行，不做后台自动分流。
+- 主助理 v0：Web UI 默认首页通过 `GET /api/assistant` 做本地汇总，返回待处理、今日新增、案例、近 7 天运行计数，以及最近的收件箱条目、案例、运行和更新内容。「今日焦点」只是基于这些计数的规则建议。首页本身不自动路由、不自动创建案例、不调用模型；路由只发生在用户选择「助理推荐」的采集流程中，跨专家编排仍待后续版本。
 
 ## 1. 角色
 

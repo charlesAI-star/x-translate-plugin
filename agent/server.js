@@ -449,7 +449,8 @@ async function handleIngest(req, res) {
     agentId: result.agentId,
     status: result.status,
     processingMode: result.processingMode,
-    message: result.message
+    message: result.message,
+    ...(result.route ? { route: result.route } : {})
   }, status);
 }
 
@@ -807,6 +808,23 @@ async function handlePatchEntry(req, res, id) {
     const restored = store.getEntry(id);
     if (restored && restored.status === 'pending') enqueue(id);
     syncEntryMarkdown(id);
+    sendOk(res, { entry: entryPayload(store.getEntry(id)) });
+    return;
+  }
+  if (body.agent_id !== undefined) {
+    const agentId = String(body.agent_id || '').trim();
+    const agent = store.getAgent(agentId);
+    if (!agent) throw new HttpError(400, 'unknown_agent', `未知的专家：${agentId}`);
+    if (!agent.enabled) throw new HttpError(400, 'agent_disabled', `${agent.name} 尚未启用`);
+    cancelEntry(id);
+    let result;
+    try {
+      result = store.reassignEntry(id, agentId, { actor: 'user' });
+    } catch (err) {
+      throw new HttpError(err.code === 'not_found' ? 404 : 400, err.code || 'bad_request', err.message);
+    }
+    syncEntryMarkdown(id);
+    if (result.entry && result.entry.status === 'pending') enqueue(id);
     sendOk(res, { entry: entryPayload(store.getEntry(id)) });
     return;
   }
