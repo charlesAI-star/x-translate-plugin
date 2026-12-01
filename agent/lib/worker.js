@@ -27,16 +27,20 @@ import {
   applyTaskAnalysis,
   buildCategoryTree,
   createAgentRun,
+  createProposal,
   finishAgentRun,
   getEntry,
+  listEntryQuestionAnswers,
   markInterruptedAgentRuns,
+  recordEvent,
+  rejectPendingEntryQuestions,
   resetStaleProcessing,
   setEntryFailed,
   setEntryProcessing,
   setEntrySaved
 } from './store.js';
 import { syncEntryMarkdown } from './markdown.js';
-import { sleep, truncate } from './util.js';
+import { randomKey, sleep, truncate } from './util.js';
 
 const SUPPORTED_AGENTS = ['knowledge', 'idea', 'task', 'health'];
 const HEALTH_PROMPT_VERSION = 'health.local.v1';
@@ -51,11 +55,11 @@ function expertRunTask(agentId, mode) {
   };
 }
 
-function expertRequest(agentId, mode, capture) {
+function expertRequest(agentId, mode, capture, answers = []) {
   if (agentId === 'idea') {
     return {
       task: 'idea',
-      prompt: ideaPrompt({ capture }),
+      prompt: ideaPrompt({ capture, answers }),
       schema: IDEA_SCHEMA,
       system: IDEA_SYSTEM_PROMPT
     };
@@ -63,7 +67,7 @@ function expertRequest(agentId, mode, capture) {
   if (agentId === 'task') {
     return {
       task: 'task',
-      prompt: taskPrompt({ capture }),
+      prompt: taskPrompt({ capture, answers }),
       schema: TASK_SCHEMA,
       system: TASK_SYSTEM_PROMPT
     };
@@ -82,6 +86,62 @@ function expertRequest(agentId, mode, capture) {
         schema: SINGLE_SCHEMA,
         system: SYSTEM_PROMPT
       };
+}
+
+const LOW_CONFIDENCE_THRESHOLD = 0.6;
+const LOW_CONFIDENCE_QUESTION = {
+  question: '这次梳理的把握不大，你想怎么处理？',
+  options: ['保留这次结果', '重新整理一次'],
+  keepOption: '保留这次结果'
+};
+
+function normalizeConfidence(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
+}
+
+function normalizeNeedsUser(value) {
+  if (!value || typeof value !== 'object') return null;
+  const question = String(value.question || '').replace(/\s+/g, ' ').trim();
+  const options = [
+    ...new Set(
+      (Array.isArray(value.options) ? value.options : [])
+        .map((item) => String(item || '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+    )
+  ].slice(0, 4);
+  if (!question || options.length < 2) return null;
+  return {
+    question: truncate(question, 300),
+    options: options.map((item) => truncate(item, 80))
+  };
+}
+
+function recordNeedsUser(entryId, agentId, runId, needs, { keepOption = '', confidence = null } = {}) {
+  const fresh = getEntry(entryId);
+  createProposal({
+    id: randomKey('ask'),
+    runId,
+    type: 'agent_question',
+    payload: {
+      entry_id: String(entryId),
+      agent_id: agentId,
+      title: fresh?.title || '需要你的决定',
+      question: needs.question,
+      options: needs.options,
+      ...(keepOption ? { keep_option: keepOption } : {})
+    }
+  });
+  recordEvent({
+    entryId: String(entryId),
+    type: 'needs_user',
+    actor: 'agent',
+    payload: {
+      agent_id: agentId,
+      question: needs.question,
+      options: needs.options,
+      ...(confidence === null ? {} : { confidence })
+    }
+  });
 }
 
 const queue = [];
@@ -222,7 +282,11 @@ async function analyzeEntry(id) {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
         const capture = captureFromEntry(entry);
-        const request = expertRequest(agentId, mode, capture);
+        const answers =
+          agentId === 'idea' || agentId === 'task'
+            ? listEntryQuestionAnswers(id, agentId)
+            : [];
+        const request = expertRequest(agentId, mode, capture, answers);
         const result = await llmJson({
           ...request,
           timeoutMs: config.llm.timeoutMs,
@@ -255,14 +319,39 @@ async function analyzeEntry(id) {
           return;
         }
         const tags = Array.isArray(result.tags) ? result.tags.slice(0, 8) : [];
+        // 重新整理后旧问题已过期；本轮需要用户决定时再写入一条新的待回答提案。
+        const needs = normalizeNeedsUser(result.needs_user);
+        const confidence = normalizeConfidence(result.confidence);
+        const fallback =
+          !needs && confidence !== null && confidence < LOW_CONFIDENCE_THRESHOLD
+            ? LOW_CONFIDENCE_QUESTION
+            : null;
+        const question = needs || fallback;
+        let asked = false;
+        try {
+          rejectPendingEntryQuestions(id);
+          // 模型可能重复提出已经回答过的问题；同样的问法不再打扰用户。
+          // 低置信度的兜底问题不参与去重：用户重试后仍有理由再次看到它。
+          const answered = !fallback && answers.some((item) => item.question === question?.question);
+          if (question && !answered) {
+            recordNeedsUser(id, agentId, run.id, question, {
+              keepOption: fallback ? question.keepOption : '',
+              confidence
+            });
+            asked = true;
+          }
+        } catch (err) {
+          console.error(`[worker] needs_user 提案处理失败 ${id}: ${err.message}`);
+        }
         const output =
           agentId === 'idea'
-            ? { title: result.title || '', stage: result.stage || '', tags }
+            ? { title: result.title || '', stage: result.stage || '', tags, needs_user: asked }
             : agentId === 'task'
               ? {
                   title: result.title || '',
                   task_count: Array.isArray(result.tasks) ? result.tasks.length : 0,
-                  tags
+                  tags,
+                  needs_user: asked
                 }
               : {
                   title: result.title || '',

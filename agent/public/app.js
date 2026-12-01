@@ -3297,21 +3297,49 @@
   function proposalCard(proposal) {
     const payload = proposal.payload || {};
     const isRouteChoice = proposal.type === 'route_choice';
+    const isAgentQuestion = proposal.type === 'agent_question';
     const card = el('div', { class: 'proposal' });
     const head = el('div', { class: 'proposal-head' });
     const badgeLabel = isRouteChoice
       ? '确认负责专家'
-      : proposal.type === 'l1_create'
-        ? '新建一级分类'
-        : '归档一级分类';
-    head.append(badge(badgeLabel, isRouteChoice ? 'agent' : proposal.type === 'l1_create' ? 'cat' : 'manual'));
+      : isAgentQuestion
+        ? '专家提问'
+        : proposal.type === 'l1_create'
+          ? '新建一级分类'
+          : '归档一级分类';
+    head.append(
+      badge(badgeLabel, isRouteChoice || isAgentQuestion ? 'agent' : proposal.type === 'l1_create' ? 'cat' : 'manual')
+    );
     head.append(
       el('strong', {
-        text: isRouteChoice ? payload.title || '选择负责专家' : payload.name || payload.key || '未命名'
+        text: isRouteChoice
+          ? payload.title || '选择负责专家'
+          : isAgentQuestion
+            ? payload.title || '需要你的决定'
+            : payload.name || payload.key || '未命名'
       })
     );
     card.append(head);
-    if (isRouteChoice) {
+    if (isAgentQuestion) {
+      card.append(
+        el('p', {
+          class: 'muted small',
+          text: `${agentName(payload.agent_id)}：${payload.question || ''}`
+        })
+      );
+      const choices = el('div', { class: 'proposal-candidates' });
+      for (const option of payload.options || []) {
+        choices.append(
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            text: option,
+            onclick: () => answerQuestion(proposal.id, option)
+          })
+        );
+      }
+      card.append(choices);
+    } else if (isRouteChoice) {
       card.append(
         el('p', {
           class: 'muted small',
@@ -3339,7 +3367,7 @@
     }
     if (proposal.status === 'pending') {
       const actions = el('div', { class: 'proposal-actions' });
-      if (!isRouteChoice) {
+      if (!isRouteChoice && !isAgentQuestion) {
         actions.append(
           el('button', {
             class: 'btn btn-primary btn-sm',
@@ -3353,13 +3381,21 @@
         el('button', {
           class: 'btn btn-sm',
           type: 'button',
-          text: isRouteChoice ? '保留当前专家' : '拒绝',
+          text: isRouteChoice ? '保留当前专家' : isAgentQuestion ? '暂时跳过' : '拒绝',
           onclick: () => resolveProposal(proposal.id, 'reject')
         })
       );
       card.append(actions);
     } else {
-      card.append(badge(proposal.status === 'approved' ? '已批准' : '已拒绝', 'mode'));
+      if (isAgentQuestion && proposal.resolution?.answer) {
+        card.append(el('p', { class: 'muted small', text: `我的回答：${proposal.resolution.answer}` }));
+      }
+      card.append(
+        badge(
+          proposal.status === 'approved' ? (isAgentQuestion ? '已回答' : '已批准') : '已拒绝',
+          'mode'
+        )
+      );
     }
     return card;
   }
@@ -3372,6 +3408,18 @@
         body: { agent_id: agentId }
       });
       toast(`已改派给${agentName(agentId)}`);
+      await refreshStatus();
+      if (state.view === 'inbox') renderInboxView();
+    });
+  }
+
+  async function answerQuestion(id, answer) {
+    await run(async () => {
+      await api(`/api/proposals/${encodeURIComponent(id)}/answer`, {
+        method: 'POST',
+        body: { answer }
+      });
+      toast('已回答，专家会结合回答重新整理');
       await refreshStatus();
       if (state.view === 'inbox') renderInboxView();
     });

@@ -1099,6 +1099,39 @@ async function handleProposalChoose(req, res, id) {
   sendOk(res, { proposal: store.getProposal(id), entry: entryPayload(store.getEntry(entryId)) });
 }
 
+async function handleProposalAnswer(req, res, id) {
+  const body = await readJson(req);
+  const proposal = store.getProposal(id);
+  if (!proposal) throw new HttpError(404, 'not_found', '提案不存在');
+  if (proposal.type !== 'agent_question') {
+    throw new HttpError(400, 'not_agent_question', '该提案不是专家提问');
+  }
+  if (proposal.status !== 'pending') throw new HttpError(409, 'resolved', '提案已处理');
+  const options = Array.isArray(proposal.payload?.options) ? proposal.payload.options : [];
+  const answer = String(body.answer || '').trim();
+  if (!options.includes(answer)) {
+    throw new HttpError(400, 'not_option', '请选择问题给出的选项');
+  }
+  const entryId = String(proposal.payload.entry_id || '');
+  const entry = store.getEntry(entryId);
+  if (!entry || entry.deleted_at) {
+    store.resolveProposal(id, 'rejected', { answer: '', reason: 'entry_unavailable' });
+    throw new HttpError(409, 'entry_unavailable', '条目已删除，无法回答');
+  }
+  if (entry.status === 'processing') {
+    throw new HttpError(409, 'busy', '这条内容正在整理，请稍后再回答');
+  }
+  const agent = store.getAgent(proposal.payload.agent_id);
+  const keepOption = String(proposal.payload.keep_option || '');
+  store.resolveProposal(id, 'approved', { answer });
+  store.addNote(entryId, `回答${agent?.name || '专家'}：${answer}`, 'user');
+  // 低置信度兜底问题允许用户直接保留结果；其余回答都会触发重新整理。
+  if (answer !== keepOption) store.retryEntry(entryId);
+  syncEntryMarkdown(entryId);
+  if (answer !== keepOption) enqueue(entryId);
+  sendOk(res, { proposal: store.getProposal(id), entry: entryPayload(store.getEntry(entryId)) });
+}
+
 async function handleSummaries(req, res) {
   sendOk(res, {
     summaries: store.getCategorySummaries().map(renderSummaryForApi)
@@ -1198,10 +1231,11 @@ async function route(req, res) {
     if (method === 'GET') return handleWeeklyDetail(req, res, entryIdFromPath(match[1]));
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');
   }
-  match = pathname.match(/^\/api\/proposals\/([^/]+)\/(choose|approve|reject)$/);
+  match = pathname.match(/^\/api\/proposals\/([^/]+)\/(choose|answer|approve|reject)$/);
   if (match) {
     if (method === 'POST') {
       if (match[2] === 'choose') return handleProposalChoose(req, res, match[1]);
+      if (match[2] === 'answer') return handleProposalAnswer(req, res, match[1]);
       return handleProposalAction(req, res, match[1], match[2]);
     }
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');

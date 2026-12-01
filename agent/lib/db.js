@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS proposals (
   run_id TEXT,
   type TEXT NOT NULL,
   payload_json TEXT NOT NULL,
+  resolution_json TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   created_at TEXT NOT NULL,
   resolved_at TEXT
@@ -243,10 +244,10 @@ const DEFAULT_AGENTS = [
     input_schema: { required: ['text'], optional: ['media', 'source'] },
     output_schema: {
       version: 'idea.v0',
-      fields: ['refined_statement', 'assumptions', 'questions', 'next_steps', 'stage']
+      fields: ['refined_statement', 'assumptions', 'questions', 'next_steps', 'stage', 'needs_user']
     },
     escalation: { conditions: ['out_of_scope', 'needs_user'] },
-    prompt_version: 'idea.v1',
+    prompt_version: 'idea.v2',
     sort_order: 1
   },
   {
@@ -281,10 +282,10 @@ const DEFAULT_AGENTS = [
     input_schema: { required: ['text'], optional: ['structured', 'source'] },
     output_schema: {
       version: 'task.v0',
-      fields: ['tasks', 'priorities', 'reminders', 'review_summary']
+      fields: ['tasks', 'priorities', 'reminders', 'review_summary', 'needs_user']
     },
     escalation: { conditions: ['needs_user'] },
-    prompt_version: 'task.v1',
+    prompt_version: 'task.v2',
     sort_order: 3
   }
 ];
@@ -305,19 +306,27 @@ export function getDb() {
   ensureColumn(db, 'captures', 'thread_json', 'TEXT');
   ensureColumn(db, 'captures', 'text_format', "TEXT NOT NULL DEFAULT 'plain'");
   ensureColumn(db, 'cases', 'conclusion', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'proposals', 'resolution_json', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_entries_agent ON entries(agent_id, status)');
   seedCategories(config);
   seedAgents();
   enableBuiltinExpertsOnce();
+  syncExpertPromptVersions();
   setMetaIfMissing('schema_version', '1');
   return db;
 }
 
 // 每个内置专家上线时只启用一次；之后即使 enabled 被改动也不会重复覆盖。
 const ENABLED_EXPERTS = [
-  { id: 'idea', metaKey: 'idea_agent_v1', promptVersion: 'idea.v1' },
-  { id: 'task', metaKey: 'task_agent_v1', promptVersion: 'task.v1' },
+  { id: 'idea', metaKey: 'idea_agent_v1', promptVersion: 'idea.v2' },
+  { id: 'task', metaKey: 'task_agent_v1', promptVersion: 'task.v2' },
   { id: 'health', metaKey: 'health_agent_v1', promptVersion: 'health.local.v1' }
+];
+
+// 提示词升级只同步登记版本，不改变 enabled，避免重新启用用户手动关闭的专家。
+const PROMPT_VERSION_UPDATES = [
+  { id: 'idea', metaKey: 'idea_prompt_v2', promptVersion: 'idea.v2' },
+  { id: 'task', metaKey: 'task_prompt_v2', promptVersion: 'task.v2' }
 ];
 
 function enableBuiltinExpertsOnce() {
@@ -326,6 +335,17 @@ function enableBuiltinExpertsOnce() {
     if (getMeta(expert.metaKey)) continue;
     database
       .prepare('UPDATE agents SET enabled = 1, prompt_version = ?, updated_at = ? WHERE id = ?')
+      .run(expert.promptVersion, nowIso(), expert.id);
+    setMeta(expert.metaKey, '1');
+  }
+}
+
+function syncExpertPromptVersions() {
+  const database = getDb();
+  for (const expert of PROMPT_VERSION_UPDATES) {
+    if (getMeta(expert.metaKey)) continue;
+    database
+      .prepare('UPDATE agents SET prompt_version = ?, updated_at = ? WHERE id = ?')
       .run(expert.promptVersion, nowIso(), expert.id);
     setMeta(expert.metaKey, '1');
   }
