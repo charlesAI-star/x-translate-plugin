@@ -1396,6 +1396,14 @@ export function purgeEntry(id, { actor = 'user' } = {}) {
     removed.notes = Number(db.prepare('DELETE FROM notes WHERE entry_id = ?').run(String(id)).changes || 0);
     removed.events = Number(db.prepare('DELETE FROM events WHERE entry_id = ?').run(String(id)).changes || 0);
     removed.uploads = Number(db.prepare('DELETE FROM uploads WHERE entry_id = ?').run(String(id)).changes || 0);
+    const pendingRoutes = db
+      .prepare("SELECT id, payload_json FROM proposals WHERE type = 'route_choice' AND status = 'pending'")
+      .all()
+      .filter((proposal) => parseJson(proposal.payload_json, {}).entry_id === String(id));
+    for (const proposal of pendingRoutes) {
+      db.prepare("UPDATE proposals SET status = 'rejected', resolved_at = ? WHERE id = ?").run(nowIso(), proposal.id);
+    }
+    removed.proposals = pendingRoutes.length;
     db.prepare('DELETE FROM entries WHERE id = ?').run(String(id));
     removed.captures = Number(db.prepare('DELETE FROM captures WHERE id = ?').run(String(id)).changes || 0);
   });

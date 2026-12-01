@@ -1333,6 +1333,69 @@ test('auto routing picks an expert from local rules', async () => {
   await purgeEntry('x:tweet:auto-knowledge-1');
 });
 
+test('ambiguous auto routing asks the user and applies the chosen expert', async () => {
+  const id = 'x:tweet:route-choice-1';
+  const created = await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture(id, '想法：明天要提交部署说明。', 'full'),
+      agentId: 'auto'
+    }
+  });
+  assert.equal(created.status, 202);
+  assert.equal(created.data.agentId, 'task');
+  assert.equal(created.data.route.ambiguous, true);
+  assert.match(created.data.message, /收件箱/);
+  await waitStatus(id, ['ready']);
+
+  const inbox = await api('/api/inbox');
+  const proposal = inbox.data.proposals.find(
+    (item) => item.type === 'route_choice' && item.payload.entry_id === id
+  );
+  assert.ok(proposal);
+  assert.deepEqual(
+    proposal.payload.candidates.map((item) => item.agent_id).sort(),
+    ['idea', 'task']
+  );
+  assert.equal(proposal.payload.suggested_agent, 'task');
+
+  const invalid = await api(`/api/proposals/${proposal.id}/choose`, {
+    method: 'POST',
+    body: { agent_id: 'health' }
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.data.error.code, 'not_candidate');
+
+  const chosen = await api(`/api/proposals/${proposal.id}/choose`, {
+    method: 'POST',
+    body: { agent_id: 'idea' }
+  });
+  assert.equal(chosen.status, 200);
+  assert.equal(chosen.data.entry.agent_id, 'idea');
+  assert.equal(chosen.data.proposal.status, 'approved');
+  const analyzed = await waitStatus(id, ['ready']);
+  assert.equal(analyzed.agent_id, 'idea');
+  assert.equal(analyzed.analysis.stage, 'exploring');
+
+  const purgeId = 'x:tweet:route-choice-purge-1';
+  await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture(purgeId, '想法：明天要提交部署说明。', 'full'),
+      agentId: 'auto'
+    }
+  });
+  const purgeProposal = (await api('/api/proposals?status=pending')).data.proposals.find(
+    (item) => item.type === 'route_choice' && item.payload.entry_id === purgeId
+  );
+  assert.ok(purgeProposal);
+  await purgeEntry(purgeId);
+  const pendingAfterPurge = (await api('/api/proposals?status=pending')).data.proposals;
+  assert.ok(!pendingAfterPurge.some((item) => item.id === purgeProposal.id));
+
+  await purgeEntry(id);
+});
+
 test('re-sending the same id upgrades a saved entry', async () => {
   const result = await api('/ingest', {
     method: 'POST',

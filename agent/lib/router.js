@@ -67,13 +67,29 @@ export function routeCapture(capture, { available = ['knowledge', 'idea', 'task'
     .sort((a, b) => b.score - a.score);
 
   if (candidates.length) {
-    const best = candidates[0];
+    const ranked = candidates.map((item) => ({
+      agentId: item.agentId,
+      score: item.score,
+      reason: item.reason,
+      signals: [...new Set(item.signals)].slice(0, 5)
+    }));
+    const best = ranked[0];
     return {
       agentId: best.agentId,
       score: best.score,
       reason: best.reason,
-      signals: [...new Set(best.signals)].slice(0, 5)
+      signals: best.signals,
+      candidates: ranked,
+      // 最高分并列时先按建议处理，同时在收件箱请用户确认。
+      ambiguous: ranked.length > 1 && ranked[0].score === ranked[1].score
     };
   }
-  return { agentId: 'knowledge', score: 0, reason: 'default_knowledge', signals: [] };
+  return {
+    agentId: 'knowledge',
+    score: 0,
+    reason: 'default_knowledge',
+    signals: [],
+    candidates: [],
+    ambiguous: false
+  };
 }
