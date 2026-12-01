@@ -1338,10 +1338,17 @@
     const ideas = review.ideas || {};
     const cases = review.cases || {};
     const runs = review.runs || {};
+    const compare = review.compare || {};
+    const compareLabel = (review.days || 7) === 7 ? '较上周' : `较前 ${review.days} 天`;
+    const delta = (value) => {
+      const change = Number(value);
+      if (!Number.isFinite(change) || change === 0) return '';
+      return `（${compareLabel} ${change > 0 ? '+' : ''}${change}）`;
+    };
     const parts = [
-      `完成 ${tasks.completed_count || 0} 个行动项`,
-      `新想法 ${ideas.count || 0} 个`,
-      `案例更新 ${cases.updated_count || 0} 个`
+      `完成 ${tasks.completed_count || 0} 个行动项${delta(compare.tasks_completed)}`,
+      `新想法 ${ideas.count || 0} 个${delta(compare.ideas)}`,
+      `案例更新 ${cases.updated_count || 0} 个${delta(compare.cases_updated)}`
     ];
     if (runs.failed) parts.push(`专家失败 ${runs.failed} 次`);
     section.append(

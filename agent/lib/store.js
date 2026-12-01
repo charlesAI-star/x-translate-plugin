@@ -779,9 +779,14 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
   const db = getDb();
   const windowDays = Math.min(30, Math.max(1, Math.round(Number(days) || 7)));
   const since = new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000).toISOString();
+  const previousSince = new Date(
+    now.getTime() - 2 * windowDays * 24 * 60 * 60 * 1000
+  ).toISOString();
+  const until = now.toISOString();
 
   // 完成的任务：与任务简报使用相同的去重键，只保留窗口内勾选完成的行动项。
   const completedByKey = new Map();
+  const previousCompletedByKey = new Map();
   const taskRows = db
     .prepare(
       `SELECT id, title, analysis_json
@@ -794,17 +799,24 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
     const analysis = parseJson(row.analysis_json, {});
     for (const raw of Array.isArray(analysis.tasks) ? analysis.tasks : []) {
       const title = truncate(String(raw?.title || '').trim(), 160);
-      if (!title || !raw?.done || !raw?.done_at || raw.done_at < since) continue;
+      if (!title || !raw?.done || !raw?.done_at) continue;
+      const doneAt = String(raw.done_at);
+      if (doneAt < previousSince) continue;
       const key = taskDoneKey(raw);
+      if (doneAt < since) {
+        const previous = previousCompletedByKey.get(key);
+        if (!previous || previous < doneAt) previousCompletedByKey.set(key, doneAt);
+        continue;
+      }
       const existing = completedByKey.get(key);
-      if (existing && existing.done_at >= raw.done_at) continue;
+      if (existing && existing.done_at >= doneAt) continue;
       completedByKey.set(key, {
         entry_id: row.id,
         entry_title: row.title || '',
         title,
         due: normalizeTaskDue(raw?.due),
         priority: ['high', 'medium', 'low'].includes(raw?.priority) ? raw.priority : 'medium',
-        done_at: raw.done_at
+        done_at: doneAt
       });
     }
   }
@@ -816,11 +828,14 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
     .prepare(
       `SELECT id, title, summary, analysis_json, created_at
         FROM entries
-        WHERE agent_id = 'idea' AND deleted_at IS NULL AND created_at >= ?
+        WHERE agent_id = 'idea' AND deleted_at IS NULL
+          AND created_at >= ? AND created_at < ?
         ORDER BY created_at DESC`
     )
-    .all(since);
-  const ideas = ideaRows.map((row) => {
+    .all(previousSince, until);
+  const currentIdeaRows = ideaRows.filter((row) => row.created_at >= since);
+  const previousIdeaCount = ideaRows.length - currentIdeaRows.length;
+  const ideas = currentIdeaRows.map((row) => {
     const analysis = parseJson(row.analysis_json, {});
     const stage = IDEA_STAGE_ORDER.find(([key]) => key === analysis.stage);
     return {
@@ -839,6 +854,9 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
     .map(caseRow);
   const caseCreated = db.prepare('SELECT COUNT(*) AS c FROM cases WHERE created_at >= ?').get(since).c;
   const caseUpdated = db.prepare('SELECT COUNT(*) AS c FROM cases WHERE updated_at >= ?').get(since).c;
+  const previousCaseUpdated = db
+    .prepare('SELECT COUNT(*) AS c FROM cases WHERE updated_at >= ? AND updated_at < ?')
+    .get(previousSince, since).c;
   const notesCount = db
     .prepare('SELECT COUNT(*) AS c FROM case_notes WHERE created_at >= ?')
     .get(since).c;
@@ -849,6 +867,11 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
   const entryCount = db
     .prepare('SELECT COUNT(*) AS c FROM entries WHERE deleted_at IS NULL AND created_at >= ?')
     .get(since).c;
+  const previousEntryCount = db
+    .prepare(
+      'SELECT COUNT(*) AS c FROM entries WHERE deleted_at IS NULL AND created_at >= ? AND created_at < ?'
+    )
+    .get(previousSince, since).c;
   const runCount = db
     .prepare('SELECT COUNT(*) AS c FROM agent_runs WHERE started_at >= ?')
     .get(since).c;
@@ -884,6 +907,14 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
       entries: healthPeriod.entries,
       metrics: healthPeriod.metrics,
       summary: healthSummary
+    },
+    compare: {
+      days: windowDays,
+      since: previousSince,
+      entries: Number(entryCount) - Number(previousEntryCount),
+      tasks_completed: completed.length - previousCompletedByKey.size,
+      ideas: ideas.length - previousIdeaCount,
+      cases_updated: Number(caseUpdated) - Number(previousCaseUpdated)
     },
     runs: { count: Number(runCount), failed: Number(failedRuns) }
   };

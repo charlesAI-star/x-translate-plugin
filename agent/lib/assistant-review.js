@@ -31,6 +31,13 @@ export function buildAssistantReviewMarkdown(review, { now = new Date() } = {}) 
   const cases = review?.cases || {};
   const health = review?.health || {};
   const runs = review?.runs || {};
+  const compare = review?.compare || {};
+  const compareLabel = days === 7 ? '较上周' : `较前 ${days} 天`;
+  const delta = (value) => {
+    const change = Number(value);
+    if (!Number.isFinite(change) || change === 0) return '';
+    return `（${compareLabel} ${change > 0 ? '+' : ''}${change}）`;
+  };
   const lines = [];
   const title = days === 7 ? '每周回顾' : `近 ${days} 天回顾`;
   const periodLabel = days === 7 ? '本周' : `近 ${days} 天`;
@@ -40,10 +47,10 @@ export function buildAssistantReviewMarkdown(review, { now = new Date() } = {}) 
   }
 
   const overviewParts = [
-    `新增 ${entries.count ?? 0} 条记录`,
-    `完成 ${tasks.completed_count ?? 0} 个行动项`,
-    `新想法 ${ideas.count ?? 0} 个`,
-    `案例更新 ${cases.updated_count ?? 0} 个`
+    `新增 ${entries.count ?? 0} 条记录${delta(compare.entries)}`,
+    `完成 ${tasks.completed_count ?? 0} 个行动项${delta(compare.tasks_completed)}`,
+    `新想法 ${ideas.count ?? 0} 个${delta(compare.ideas)}`,
+    `案例更新 ${cases.updated_count ?? 0} 个${delta(compare.cases_updated)}`
   ];
   if (cases.notes_count) overviewParts.push(`案例笔记 ${cases.notes_count} 条`);
   if (cases.artifacts_count) overviewParts.push(`案例整理 ${cases.artifacts_count} 次`);
