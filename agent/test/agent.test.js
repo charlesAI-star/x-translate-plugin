@@ -1379,6 +1379,83 @@ test('assistant home aggregates local health trends', async () => {
   }
 });
 
+test('assistant brief assembles local task, idea and health context', async () => {
+  const taskId = 'x:tweet:assistant-brief-task-1';
+  const ideaId = 'x:tweet:assistant-brief-idea-1';
+  const healthId = 'x:tweet:assistant-brief-health-1';
+  const ideaTaskId = `${ideaId}-task`;
+  setMockHandler(({ task, prompt }) => {
+    if (task !== 'idea') return defaultMockHandler({ task, prompt });
+    return {
+      ...defaultMockHandler({ task, prompt }),
+      title: '可落地的想法',
+      stage: 'actionable',
+      next_steps: ['写一版原型'],
+      confidence: 0.9
+    };
+  });
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(taskId, '周五前完成部署，记得补测试。', 'full'),
+        agentId: 'task'
+      }
+    });
+    await waitStatus(taskId, ['ready']);
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(ideaId, '要落地的想法：先做最小个人助理。', 'full'),
+        agentId: 'idea'
+      }
+    });
+    await waitStatus(ideaId, ['ready']);
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(healthId, '昨晚睡眠 7.5 小时，体重 72.3 kg。', 'full'),
+        agentId: 'health'
+      }
+    });
+    await waitStatus(healthId, ['ready']);
+
+    const converted = await api(`/api/entries/${encodeURIComponent(ideaId)}/idea/convert`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(converted.status, 200);
+    await waitStatus(ideaTaskId, ['ready']);
+
+    const callsBefore = llmCalls.length;
+    const brief = await api('/api/assistant/brief');
+    assert.equal(brief.status, 200);
+    assert.ok(brief.data.generated_at);
+    const md = brief.data.markdown;
+    assert.match(md, /^# 个人助理简报/);
+    assert.match(md, /## 概览/);
+    assert.match(md, /## 行动焦点/);
+    assert.match(md, /整理本周回顾/);
+    assert.match(md, /## 想法跟进/);
+    assert.match(md, /可落地的想法/);
+    assert.match(md, /写一版原型/);
+    assert.match(md, /（已转为任务）/);
+    assert.match(md, /## 健康趋势/);
+    assert.match(md, /睡眠/);
+    assert.match(md, /不构成医疗建议/);
+    // 健康原文只留在本机，不进简报。
+    assert.doesNotMatch(md, /昨晚睡眠/);
+    // 简报只做本地拼装，不调用模型。
+    assert.equal(llmCalls.length, callsBefore);
+  } finally {
+    setMockHandler(defaultMockHandler);
+    await purgeEntry(ideaTaskId);
+    await purgeEntry(taskId);
+    await purgeEntry(ideaId);
+    await purgeEntry(healthId);
+  }
+});
+
 test('task review extracts action items and records a trace', async () => {
   const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats.total;
   const created = await api('/ingest', {

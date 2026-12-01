@@ -16,6 +16,7 @@ import { ingestCapture } from './lib/ingest.js';
 import { buildCaseBrief } from './lib/case-brief.js';
 import { generateCaseArtifact } from './lib/case-artifact.js';
 import { convertIdeaToTask } from './lib/idea-convert.js';
+import { buildAssistantBrief } from './lib/assistant-brief.js';
 import * as store from './lib/store.js';
 import {
   authMethod,
@@ -614,6 +615,14 @@ async function handleInbox(req, res, url) {
 
 async function handleAssistant(req, res) {
   sendOk(res, store.getAssistantOverview());
+}
+
+async function handleAssistantBrief(req, res) {
+  const overview = store.getAssistantOverview();
+  sendOk(res, {
+    markdown: buildAssistantBrief(overview),
+    generated_at: new Date().toISOString()
+  });
 }
 
 async function handleRoutingStats(req, res, url) {
@@ -1253,6 +1262,10 @@ async function route(req, res) {
   if (method === 'GET' && pathname === '/api/settings') return handleGetSettings(req, res);
   if (method === 'POST' && pathname === '/api/settings/password') return handleSetPassword(req, res);
   if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res, url);
+  if (pathname === '/api/assistant/brief') {
+    if (method === 'GET') return handleAssistantBrief(req, res);
+    throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  }
   if (method === 'GET' && pathname === '/api/assistant') return handleAssistant(req, res);
   if (method === 'GET' && pathname === '/api/routing/stats') return handleRoutingStats(req, res, url);
   if (method === 'GET' && pathname === '/api/inbox') return handleInbox(req, res, url);
