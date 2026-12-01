@@ -1197,6 +1197,11 @@ test('idea follow-up can be snoozed, archived and restored', async () => {
     assert.equal(afterSnooze.counts.total, baseline.total);
     assert.equal(afterSnooze.counts.hidden, baseline.hidden + 1);
     assert.match(afterSnooze.summary, /已暂缓或归档/);
+    assert.ok(
+      afterSnooze.hidden_items.some(
+        (item) => item.entry_id === id && item.paused === 'snoozed' && item.snoozed_until
+      )
+    );
 
     // 重新整理后跟进状态保留。
     const reprocess = await api(`/api/entries/${encodeURIComponent(id)}/process`, {
@@ -1213,7 +1218,11 @@ test('idea follow-up can be snoozed, archived and restored', async () => {
     });
     assert.equal(archived.status, 200);
     assert.equal(archived.data.entry.analysis.follow_up.archived, true);
-    assert.equal((await api('/api/assistant')).data.ideas.counts.total, baseline.total);
+    const afterArchive = (await api('/api/assistant')).data.ideas;
+    assert.equal(afterArchive.counts.total, baseline.total);
+    assert.ok(
+      afterArchive.hidden_items.some((item) => item.entry_id === id && item.paused === 'archived')
+    );
 
     const restored = await api(`/api/entries/${encodeURIComponent(id)}/idea/follow-up`, {
       method: 'POST',
@@ -1225,6 +1234,7 @@ test('idea follow-up can be snoozed, archived and restored', async () => {
     const afterRestore = (await api('/api/assistant')).data.ideas;
     assert.equal(afterRestore.counts.total, baseline.total + 1);
     assert.equal(afterRestore.counts.hidden, baseline.hidden);
+    assert.ok(!afterRestore.hidden_items.some((item) => item.entry_id === id));
 
     const invalid = await api(`/api/entries/${encodeURIComponent(id)}/idea/follow-up`, {
       method: 'POST',

@@ -880,6 +880,11 @@ textarea:focus {
   margin-top: 10px;
 }
 
+.idea-hidden-group {
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
 .task-brief-group h4,
 .idea-followup-group h4 {
   display: flex;
