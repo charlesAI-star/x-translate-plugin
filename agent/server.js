@@ -608,6 +608,68 @@ async function handleInbox(req, res, url) {
   sendOk(res, store.getInbox({ limit: query.limit }));
 }
 
+async function handleCases(req, res, method) {
+  if (method === 'GET') {
+    sendOk(res, { cases: store.listCases() });
+    return;
+  }
+  const body = await readJson(req);
+  const title = String(body.title || '').trim();
+  if (!title) throw new HttpError(400, 'bad_request', '案例标题不能为空');
+  const item = store.createCase({ title, question: body.question });
+  if (!item) throw new HttpError(400, 'bad_request', '案例标题不能为空');
+  sendOk(res, { case: item }, 201);
+}
+
+async function handleCase(req, res, id, method) {
+  if (method === 'GET') {
+    const item = store.getCase(id);
+    if (!item) throw new HttpError(404, 'not_found', '案例不存在');
+    sendOk(res, { case: item });
+    return;
+  }
+  if (method === 'PATCH') {
+    const body = await readJson(req);
+    let item;
+    try {
+      item = store.updateCase(id, body);
+    } catch (err) {
+      throw new HttpError(400, err.code || 'bad_request', err.message);
+    }
+    if (!item) throw new HttpError(404, 'not_found', '案例不存在');
+    sendOk(res, { case: item });
+    return;
+  }
+  if (method === 'DELETE') {
+    if (!store.deleteCase(id)) throw new HttpError(404, 'not_found', '案例不存在');
+    sendOk(res, { deleted: true });
+    return;
+  }
+  throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+}
+
+async function handleCaseEntries(req, res, caseId, method) {
+  if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  const body = await readJson(req);
+  const entryId = String(body.entry_id || body.entryId || '').trim();
+  if (!entryId) throw new HttpError(400, 'bad_request', '缺少 entry_id');
+  let item;
+  try {
+    item = store.addEntryToCase(caseId, entryId);
+  } catch (err) {
+    throw new HttpError(err.code === 'entry_not_found' ? 404 : 400, err.code || 'bad_request', err.message);
+  }
+  if (!item) throw new HttpError(404, 'not_found', '案例不存在');
+  sendOk(res, { case: item });
+}
+
+async function handleCaseEntry(req, res, caseId, entryId, method) {
+  if (method !== 'DELETE') throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  if (!store.getCase(caseId)) throw new HttpError(404, 'not_found', '案例不存在');
+  store.removeEntryFromCase(caseId, entryId);
+  sendOk(res, { case: store.getCase(caseId) });
+}
+
 function categoriesPayload() {
   return {
     tree: store.buildCategoryTree(),
@@ -691,6 +753,7 @@ function entryPayload(entry) {
   const payload = renderEntryForApi(entry);
   if (payload) {
     payload.agent_runs = store.listAgentRuns({ entryId: entry.id, limit: 20 }).items;
+    payload.cases = store.listEntryCases(entry.id);
   }
   return payload;
 }
@@ -1005,6 +1068,10 @@ async function route(req, res) {
   if (method === 'POST' && pathname === '/api/settings/password') return handleSetPassword(req, res);
   if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res, url);
   if (method === 'GET' && pathname === '/api/inbox') return handleInbox(req, res, url);
+  if (pathname === '/api/cases') {
+    if (method === 'GET' || method === 'POST') return handleCases(req, res, method);
+    throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  }
   if (method === 'GET' && pathname === '/api/activity') return handleActivity(req, res, url);
   if (method === 'GET' && pathname === '/api/agents') return handleAgents(req, res);
   if (method === 'GET' && pathname === '/api/runs') return handleRuns(req, res, url);
@@ -1018,7 +1085,16 @@ async function route(req, res) {
   }
   if (pathname === '/api/proposals') return handleProposals(req, res, url, method);
 
-  let match = pathname.match(/^\/api\/entries\/([^/]+)\/(notes|retry|process)$/);
+  let match = pathname.match(/^\/api\/cases\/([^/]+)\/entries$/);
+  if (match) return handleCaseEntries(req, res, entryIdFromPath(match[1]), method);
+  match = pathname.match(/^\/api\/cases\/([^/]+)\/entries\/([^/]+)$/);
+  if (match) {
+    return handleCaseEntry(req, res, entryIdFromPath(match[1]), entryIdFromPath(match[2]), method);
+  }
+  match = pathname.match(/^\/api\/cases\/([^/]+)$/);
+  if (match) return handleCase(req, res, entryIdFromPath(match[1]), method);
+
+  match = pathname.match(/^\/api\/entries\/([^/]+)\/(notes|retry|process)$/);
   if (match) {
     if (method === 'POST') return handleEntryAction(req, res, entryIdFromPath(match[1]), match[2]);
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');

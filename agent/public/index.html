@@ -32,6 +32,7 @@
           <button class="nav-item" data-view="agents">
             <span>专家</span><span class="nav-count" id="count-agents">0</span>
           </button>
+          <button class="nav-item" data-view="cases"><span>案例</span></button>
           <button class="nav-item" data-view="activity"><span>活跃记录</span></button>
         </nav>
 
@@ -134,6 +135,17 @@
         </header>
         <div id="entry-body" class="dialog-body"></div>
       </div>
+    </dialog>
+
+    <dialog id="case-picker-dialog" class="dialog wide">
+      <header class="dialog-head">
+        <div class="dialog-head-main">
+          <h2>添加内容到案例</h2>
+          <div class="meta-line">选择一条已有内容放进当前案例；不会复制或移动原文。</div>
+        </div>
+        <button type="button" class="icon-btn" data-close aria-label="关闭">×</button>
+      </header>
+      <div id="case-picker-body" class="dialog-body"></div>
     </dialog>
 
     <dialog id="weekly-dialog" class="dialog wide">
