@@ -87,6 +87,18 @@ setMockHandler(({ task, prompt }) => {
       tags: ['想法', '助理']
     };
   }
+  if (task === 'task') {
+    return {
+      title: '任务回顾标题',
+      summary: '这是一条任务回顾摘要。',
+      tasks: [
+        { title: '完成任务回顾管家 v0', due: '2026-12-05', priority: 'high', next_action: '先补测试' },
+        { title: '整理本周回顾', due: '', priority: 'medium', next_action: '' }
+      ],
+      review_summary: '当前有 2 个行动项，优先完成任务回顾管家。',
+      tags: ['任务', '回顾']
+    };
+  }
   if (task === 'analyze_batch') {
     const entries = extractEntries(prompt);
     return {
@@ -693,10 +705,15 @@ test('agent registry lists enabled and planned experts', async () => {
   assert.equal(idea.name, '想法教练');
   assert.equal(idea.enabled, true);
   assert.equal(idea.prompt_version, 'idea.v1');
+  const task = result.data.agents.find((agent) => agent.id === 'task');
+  assert.ok(task);
+  assert.equal(task.name, '任务回顾管家');
+  assert.equal(task.enabled, true);
+  assert.equal(task.prompt_version, 'task.v1');
   const planned = result.data.agents.filter((agent) => !agent.enabled).map((agent) => agent.id);
   assert.ok(!planned.includes('idea'));
+  assert.ok(!planned.includes('task'));
   assert.ok(planned.includes('health'));
-  assert.ok(planned.includes('task'));
 });
 
 test('knowledge runs are traced and exposed on entry detail', async () => {
@@ -874,6 +891,47 @@ test('idea coach analyzes idea entries and records a trace', async () => {
   assert.equal(ideaRun.output.stage, 'exploring');
 
   await purgeEntry('x:tweet:idea-1');
+});
+
+test('task review extracts action items and records a trace', async () => {
+  const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats.total;
+  const created = await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture('x:tweet:task-1', '周五前完成部署，记得补测试，然后整理本周回顾。', 'full'),
+      agentId: 'task'
+    }
+  });
+  assert.equal(created.status, 202);
+  assert.equal(created.data.agentId, 'task');
+
+  const analyzed = await waitStatus('x:tweet:task-1', ['ready']);
+  assert.equal(analyzed.agent_id, 'task');
+  assert.equal(analyzed.title, '任务回顾标题');
+  assert.equal(analyzed.summary, '这是一条任务回顾摘要。');
+  assert.equal(analyzed.category_l1, 'inbox');
+  assert.equal(analyzed.analysis.tasks.length, 2);
+  assert.equal(analyzed.analysis.tasks[0].title, '完成任务回顾管家 v0');
+  assert.equal(analyzed.analysis.tasks[0].due, '2026-12-05');
+  assert.equal(analyzed.analysis.tasks[0].priority, 'high');
+  assert.equal(analyzed.analysis.tasks[0].next_action, '先补测试');
+  assert.equal(analyzed.analysis.review_summary, '当前有 2 个行动项，优先完成任务回顾管家。');
+  assert.ok(analyzed.tags.includes('任务'));
+
+  const taskStats = (await api('/api/status?agent_id=task')).data.stats;
+  assert.equal(taskStats.total, 1);
+  const knowledgeAfter = (await api('/api/status?agent_id=knowledge')).data.stats.total;
+  assert.equal(knowledgeAfter, knowledgeBefore);
+
+  const runs = await api('/api/runs?entry_id=' + encodeURIComponent('x:tweet:task-1'));
+  const taskRun = runs.data.items.find((run) => run.task === 'task');
+  assert.ok(taskRun);
+  assert.equal(taskRun.agent_id, 'task');
+  assert.equal(taskRun.status, 'done');
+  assert.equal(taskRun.prompt_version, 'task.v1');
+  assert.equal(taskRun.output.task_count, 2);
+
+  await purgeEntry('x:tweet:task-1');
 });
 
 test('re-sending the same id upgrades a saved entry', async () => {

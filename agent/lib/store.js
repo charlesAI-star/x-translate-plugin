@@ -622,6 +622,55 @@ export function applyIdeaAnalysis(id, result) {
   return getEntry(id);
 }
 
+// 任务回顾只保存提取出的行动项和回顾，不写知识分类。
+export function applyTaskAnalysis(id, result) {
+  const db = getDb();
+  const current = db
+    .prepare('SELECT e.*, c.title AS capture_title, c.text AS capture_text FROM entries e JOIN captures c ON c.id = e.id WHERE e.id = ?')
+    .get(String(id));
+  if (!current) throw new Error('条目不存在');
+  if (current.deleted_at) return null;
+
+  const now = nowIso();
+  const title = truncate(result.title || current.title || current.capture_title || firstLine(current.capture_text), 160);
+  const tasks = (Array.isArray(result.tasks) ? result.tasks : [])
+    .slice(0, 10)
+    .map((task) => ({
+      title: truncate(String(task?.title || ''), 160),
+      due: truncate(String(task?.due || ''), 40),
+      priority: ['high', 'medium', 'low'].includes(task?.priority) ? task.priority : 'medium',
+      next_action: truncate(String(task?.next_action || ''), 300)
+    }))
+    .filter((task) => task.title);
+  const analysisJson = JSON.stringify({
+    tasks,
+    review_summary: truncate(result.review_summary || '', 800)
+  });
+
+  tx(() => {
+    db.prepare(`
+      UPDATE entries SET
+        title = ?, summary = ?, tags_json = ?, analysis_json = ?,
+        status = 'ready', processing_mode = 'full', error = NULL, updated_at = ?
+      WHERE id = ?
+    `).run(
+      title,
+      truncate(result.summary || '', 800),
+      JSON.stringify(Array.isArray(result.tags) ? result.tags.slice(0, 8) : []),
+      analysisJson,
+      now,
+      String(id)
+    );
+    recordEvent({
+      entryId: String(id),
+      type: 'analyze',
+      actor: 'agent',
+      payload: { agent_id: 'task', task_count: tasks.length }
+    });
+  });
+  return getEntry(id);
+}
+
 export function applyEntryClassification(id, result) {
   const db = getDb();
   const current = db
