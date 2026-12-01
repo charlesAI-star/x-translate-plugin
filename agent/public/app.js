@@ -1211,6 +1211,19 @@
     return Number(value).toLocaleString('zh-CN');
   }
 
+  async function copyAssistantBrief(button) {
+    if (button) button.disabled = true;
+    try {
+      const data = await api('/api/assistant/brief');
+      await writeClipboard(data.markdown);
+      toast('助理简报已复制');
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      if (button?.isConnected) button.disabled = false;
+    }
+  }
+
   async function renderAssistantView() {
     const content = $('#content');
     if (!content) return;
@@ -1234,6 +1247,8 @@
     if (state.view !== 'assistant') return;
     clear(content);
     const counts = data.counts || {};
+    const briefBtn = el('button', { class: 'btn btn-sm', type: 'button', text: '复制简报' });
+    briefBtn.onclick = () => copyAssistantBrief(briefBtn);
     content.append(
       el(
         'div',
@@ -1250,6 +1265,7 @@
           'div',
           { class: 'page-actions' },
           el('a', { class: 'btn btn-primary btn-sm', href: '/capture', text: '新增内容' }),
+          briefBtn,
           el('button', {
             class: 'btn btn-sm',
             type: 'button',
@@ -1509,21 +1525,25 @@
     }
   }
 
+  async function writeClipboard(value) {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = value;
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      document.body.append(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+  }
+
   async function copyCaseBrief(caseId) {
     await run(async () => {
       const data = await api(`/api/cases/${encodeURIComponent(caseId)}/brief`);
-      try {
-        await navigator.clipboard.writeText(data.markdown);
-      } catch {
-        const area = document.createElement('textarea');
-        area.value = data.markdown;
-        area.style.position = 'fixed';
-        area.style.left = '-9999px';
-        document.body.append(area);
-        area.select();
-        document.execCommand('copy');
-        area.remove();
-      }
+      await writeClipboard(data.markdown);
       toast('案例简报已复制');
     });
   }
