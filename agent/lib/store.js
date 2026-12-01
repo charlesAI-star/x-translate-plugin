@@ -283,6 +283,142 @@ export function getInbox(options = {}) {
   };
 }
 
+/* Cases */
+
+const CASE_SELECT = `
+  SELECT ca.*,
+    (SELECT COUNT(*) FROM case_entries ce
+      JOIN entries e ON e.id = ce.entry_id
+      WHERE ce.case_id = ca.id AND e.deleted_at IS NULL) AS entry_count,
+    (SELECT GROUP_CONCAT(DISTINCT e.agent_id) FROM case_entries ce
+      JOIN entries e ON e.id = ce.entry_id
+      WHERE ce.case_id = ca.id AND e.deleted_at IS NULL) AS agent_ids
+  FROM cases ca
+`;
+
+function caseRow(row) {
+  if (!row) return null;
+  const agentIds = row.agent_ids
+    ? String(row.agent_ids)
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)
+    : [];
+  return {
+    id: row.id,
+    title: row.title,
+    question: row.question || '',
+    status: row.status,
+    entry_count: Number(row.entry_count || 0),
+    agent_ids: agentIds,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  };
+}
+
+export function listCases() {
+  return getDb()
+    .prepare(`${CASE_SELECT} ORDER BY ca.updated_at DESC`)
+    .all()
+    .map(caseRow);
+}
+
+export function getCase(id) {
+  const db = getDb();
+  const row = db.prepare(`${CASE_SELECT} WHERE ca.id = ?`).get(String(id));
+  if (!row) return null;
+  const rows = db
+    .prepare(
+      `${entrySelect(false)} ${ENTRY_FROM}
+        JOIN case_entries ce ON ce.entry_id = e.id
+        WHERE ce.case_id = ? AND e.deleted_at IS NULL
+        ORDER BY ce.added_at DESC`
+    )
+    .all(String(id));
+  return { ...caseRow(row), entries: rows.map((entry) => rowToEntry(entry)) };
+}
+
+export function createCase({ title, question = '' }) {
+  const cleanTitle = truncate(String(title || '').trim(), 120);
+  if (!cleanTitle) return null;
+  const id = randomKey('case');
+  const now = nowIso();
+  getDb()
+    .prepare(
+      'INSERT INTO cases (id, title, question, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    .run(id, cleanTitle, truncate(String(question || '').trim(), 500), 'open', now, now);
+  return getCase(id);
+}
+
+export function updateCase(id, { title, question, status } = {}) {
+  const db = getDb();
+  const current = db.prepare('SELECT * FROM cases WHERE id = ?').get(String(id));
+  if (!current) return null;
+  const nextTitle = title === undefined ? current.title : truncate(String(title).trim(), 120);
+  if (!nextTitle) {
+    throw Object.assign(new Error('案例标题不能为空'), { code: 'bad_request' });
+  }
+  const nextQuestion = question === undefined ? current.question : truncate(String(question).trim(), 500);
+  const nextStatus = status === undefined ? current.status : String(status);
+  if (!['open', 'archived'].includes(nextStatus)) {
+    throw Object.assign(new Error('案例状态无效'), { code: 'bad_request' });
+  }
+  db.prepare('UPDATE cases SET title = ?, question = ?, status = ?, updated_at = ? WHERE id = ?').run(
+    nextTitle,
+    nextQuestion,
+    nextStatus,
+    nowIso(),
+    String(id)
+  );
+  return getCase(id);
+}
+
+export function deleteCase(id) {
+  const result = getDb().prepare('DELETE FROM cases WHERE id = ?').run(String(id));
+  return Number(result.changes) > 0;
+}
+
+export function addEntryToCase(caseId, entryId) {
+  const db = getDb();
+  const item = db.prepare('SELECT id FROM cases WHERE id = ?').get(String(caseId));
+  if (!item) return null;
+  const entry = getEntry(entryId);
+  if (!entry || entry.deleted_at) {
+    throw Object.assign(new Error('条目不存在或已删除'), { code: 'entry_not_found' });
+  }
+  const now = nowIso();
+  const result = db
+    .prepare('INSERT OR IGNORE INTO case_entries (case_id, entry_id, added_at) VALUES (?, ?, ?)')
+    .run(String(caseId), String(entryId), now);
+  if (Number(result.changes)) {
+    db.prepare('UPDATE cases SET updated_at = ? WHERE id = ?').run(now, String(caseId));
+  }
+  return getCase(caseId);
+}
+
+export function removeEntryFromCase(caseId, entryId) {
+  const db = getDb();
+  const result = db
+    .prepare('DELETE FROM case_entries WHERE case_id = ? AND entry_id = ?')
+    .run(String(caseId), String(entryId));
+  if (Number(result.changes)) {
+    db.prepare('UPDATE cases SET updated_at = ? WHERE id = ?').run(nowIso(), String(caseId));
+  }
+  return Number(result.changes) > 0;
+}
+
+export function listEntryCases(entryId) {
+  return getDb()
+    .prepare(
+      `SELECT ca.id, ca.title, ca.status FROM cases ca
+        JOIN case_entries ce ON ce.case_id = ca.id
+        WHERE ce.entry_id = ?
+        ORDER BY ca.updated_at DESC`
+    )
+    .all(String(entryId));
+}
+
 function parseAgent(row) {
   if (!row) return null;
   return {

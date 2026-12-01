@@ -65,6 +65,7 @@
     pendingProposals: [],
     inboxCounts: null,
     expert: '',
+    caseId: '',
     expandedCategories: loadExpandedCategories(),
     knowledgeOpen: true,
     entry: null,
@@ -583,6 +584,10 @@
       $$('.nav-item').find((button) => button.dataset.view === 'agents')?.classList.add('active');
       return;
     }
+    if (state.view === 'case') {
+      $$('.nav-item').find((button) => button.dataset.view === 'cases')?.classList.add('active');
+      return;
+    }
     if (state.view === 'entries') {
       if (state.deleted) {
         const target = $$('.nav-item').find((button) => button.dataset.deleted === '1');
@@ -877,6 +882,346 @@
         );
       }
     }
+  }
+
+  /* Cases view */
+
+  function caseAgentChips(agentIds) {
+    const row = el('div', { class: 'tag-row' });
+    for (const agentId of agentIds || []) row.append(badge(agentName(agentId), 'agent'));
+    return row;
+  }
+
+  function caseCard(item) {
+    const card = el('article', {
+      class: 'case-card',
+      tabindex: '0',
+      role: 'button',
+      'aria-label': item.title
+    });
+    card.addEventListener('click', () => openCase(item.id));
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        openCase(item.id);
+      }
+    });
+    const head = el('div', { class: 'case-card-head' });
+    head.append(el('h3', { text: item.title }));
+    head.append(badge(`${item.entry_count} 条`, 'cat'));
+    card.append(head);
+    if (item.question) card.append(el('p', { class: 'muted small', text: item.question }));
+    if (item.agent_ids?.length) card.append(caseAgentChips(item.agent_ids));
+    card.append(el('p', { class: 'muted small', text: `更新于 ${fmtDate(item.updated_at)}` }));
+    return card;
+  }
+
+  function openCase(id) {
+    state.view = 'case';
+    state.caseId = id;
+    state.expert = '';
+    state.knowledgeOpen = false;
+    updateNav();
+    $('#topbar')?.classList.add('hidden');
+    renderCaseView(id);
+  }
+
+  async function renderCasesView() {
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+    content.append(el('div', { class: 'skeleton', style: 'height:140px' }));
+    let data;
+    try {
+      data = await api('/api/cases');
+    } catch (err) {
+      clear(content);
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '加载失败' }),
+          el('p', { text: err.message || '无法读取案例' })
+        )
+      );
+      return;
+    }
+    if (state.view !== 'cases') return;
+    clear(content);
+    content.append(
+      el(
+        'div',
+        { class: 'page-head' },
+        el(
+          'div',
+          {},
+          el('h2', { text: '案例' }),
+          el(
+            'p',
+            { text: '把不同专家的内容放进同一个工作区，围绕一个问题集中查看。案例由你显式创建，不会自动生成。' }
+          )
+        )
+      )
+    );
+
+    const form = el('form', { class: 'case-form' });
+    form.append(
+      el(
+        'label',
+        { class: 'field' },
+        el('span', { text: '标题' }),
+        el('input', {
+          id: 'case-title',
+          name: 'title',
+          type: 'text',
+          placeholder: '例如：改善睡眠与工作节奏',
+          maxlength: '120',
+          required: 'required'
+        })
+      ),
+      el(
+        'label',
+        { class: 'field' },
+        el('span', { text: '想回答的问题（可选）' }),
+        el('input', {
+          id: 'case-question',
+          name: 'question',
+          type: 'text',
+          placeholder: '例如：睡眠和任务完成率有关系吗？',
+          maxlength: '500'
+        })
+      ),
+      el('button', { class: 'btn btn-primary', type: 'submit', text: '创建案例' })
+    );
+    const [titleField, questionField] = $$('input', form);
+    const submit = $('button', form);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const title = titleField.value.trim();
+      if (!title) return;
+      submit.disabled = true;
+      try {
+        const created = await api('/api/cases', {
+          method: 'POST',
+          body: { title, question: questionField.value.trim() }
+        });
+        openCase(created.case.id);
+      } catch (err) {
+        notifyError(err);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+    content.append(form);
+
+    const cases = data.cases || [];
+    if (!cases.length) {
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '还没有案例' }),
+          el('p', { text: '创建一个案例，然后把知识、想法、任务或健康记录加入进去。' })
+        )
+      );
+      return;
+    }
+    const grid = el('div', { class: 'case-grid' });
+    for (const item of cases) grid.append(caseCard(item));
+    content.append(grid);
+  }
+
+  async function renderCaseView(caseId) {
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+    content.append(el('div', { class: 'skeleton', style: 'height:140px' }));
+    let data;
+    try {
+      data = await api(`/api/cases/${encodeURIComponent(caseId)}`);
+    } catch (err) {
+      clear(content);
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '加载失败' }),
+          el('p', { text: err.message || '无法读取案例' })
+        )
+      );
+      return;
+    }
+    if (state.view !== 'case' || state.caseId !== caseId) return;
+    clear(content);
+    const item = data.case;
+    const entries = item.entries || [];
+    content.append(
+      el(
+        'div',
+        { class: 'page-head' },
+        el(
+          'div',
+          {},
+          el('h2', { text: item.title }),
+          el('p', { text: item.question || '围绕这个案例集中查看各专家的内容。' })
+        ),
+        el(
+          'div',
+          { class: 'page-actions' },
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            text: '返回案例',
+            onclick: () => {
+              state.view = 'cases';
+              state.caseId = '';
+              updateNav();
+              renderCasesView();
+            }
+          }),
+          el('button', {
+            class: 'btn btn-sm btn-primary',
+            type: 'button',
+            text: '添加内容',
+            onclick: () => openCasePicker(item)
+          })
+        )
+      )
+    );
+    content.append(el('p', { class: 'muted small', text: `共 ${entries.length} 条内容。` }));
+
+    if (!entries.length) {
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '案例还是空的' }),
+          el('p', { text: '点「添加内容」，从已有内容里选择要放进这个案例的条目。' })
+        )
+      );
+      return;
+    }
+
+    const groups = new Map();
+    for (const entry of entries) {
+      const agentId = entry.agent_id || KNOWLEDGE_AGENT;
+      if (!groups.has(agentId)) groups.set(agentId, []);
+      groups.get(agentId).push(entry);
+    }
+    for (const [agentId, groupEntries] of groups) {
+      const section = el('section', { class: 'case-group' });
+      const head = el('div', { class: 'expert-block-head' });
+      head.append(el('h4', { text: agentName(agentId) }));
+      head.append(badge(`${groupEntries.length} 条`, 'cat'));
+      section.append(head);
+      const list = el('div', { class: 'case-entry-list' });
+      for (const entry of groupEntries) {
+        const row = el('div', { class: 'case-entry-row' });
+        row.append(entryCard(entry));
+        row.append(
+          el('button', {
+            class: 'btn btn-sm btn-ghost',
+            type: 'button',
+            text: '移出',
+            onclick: async () => {
+              try {
+                await api(
+                  `/api/cases/${encodeURIComponent(caseId)}/entries/${encodeURIComponent(entry.id)}`,
+                  { method: 'DELETE' }
+                );
+                renderCaseView(caseId);
+              } catch (err) {
+                notifyError(err);
+              }
+            }
+          })
+        );
+        list.append(row);
+      }
+      section.append(list);
+      content.append(section);
+    }
+  }
+
+  async function openCasePicker(item) {
+    const dialog = $('#case-picker-dialog');
+    const body = $('#case-picker-body');
+    if (!dialog || !body) return;
+    clear(body);
+    body.append(el('div', { class: 'skeleton', style: 'height:120px' }));
+    openDialog(dialog);
+    let data;
+    try {
+      data = await api('/api/entries?limit=100&sort=updated');
+    } catch (err) {
+      clear(body);
+      body.append(el('p', { class: 'muted', text: err.message || '无法读取内容' }));
+      return;
+    }
+    if (!dialog.open) return;
+    clear(body);
+    const attached = new Set((item.entries || []).map((entry) => entry.id));
+    const candidates = (data.items || []).filter((entry) => !attached.has(entry.id));
+    body.append(
+      el('p', {
+        class: 'muted small',
+        text: candidates.length ? '选择要加入案例的内容，列表按最近更新排序。' : '没有可添加的内容。'
+      })
+    );
+    const list = el('div', { class: 'case-picker-list' });
+    for (const entry of candidates) {
+      const row = el('button', { class: 'case-picker-row', type: 'button' });
+      row.append(el('span', { class: 'case-picker-title', text: entry.title || '未命名内容' }));
+      row.append(statusBadge(entry.status));
+      row.append(badge(agentName(entry.agent_id || KNOWLEDGE_AGENT), 'agent'));
+      row.addEventListener('click', async () => {
+        row.disabled = true;
+        try {
+          await api(`/api/cases/${encodeURIComponent(item.id)}/entries`, {
+            method: 'POST',
+            body: { entry_id: entry.id }
+          });
+          closeDialog(dialog);
+          renderCaseView(item.id);
+        } catch (err) {
+          row.disabled = false;
+          notifyError(err);
+        }
+      });
+      list.append(row);
+    }
+    body.append(list);
+  }
+
+  function entryCaseSection(entry) {
+    const items = Array.isArray(entry.cases) ? entry.cases : [];
+    const section = el('section', { class: 'detail-section entry-cases' });
+    const head = el('div', { class: 'expert-block-head' });
+    head.append(el('h4', { text: '所属案例' }));
+    section.append(head);
+    if (items.length) {
+      const row = el('div', { class: 'tag-row' });
+      for (const item of items) {
+        row.append(
+          el('button', {
+            class: 'tag case-chip',
+            type: 'button',
+            text: item.title,
+            onclick: () => {
+              closeDialog($('#entry-dialog'));
+              openCase(item.id);
+            }
+          })
+        );
+      }
+      section.append(row);
+    } else {
+      section.append(el('p', { class: 'muted small', text: '还没有加入任何案例。' }));
+    }
+    section.append(
+      el('p', { class: 'muted small', text: '在案例页面点「添加内容」，可以把这条内容放进案例。' })
+    );
+    return section;
   }
 
   function entryCard(entry, options = {}) {
@@ -1302,6 +1647,8 @@
     if (isHealth && Array.isArray(entry.analysis?.metrics)) {
       body.append(healthSection(entry.analysis));
     }
+
+    body.append(entryCaseSection(entry));
 
     if (entry.summary) {
       const section = el('section', { class: 'detail-section' });
@@ -3149,6 +3496,7 @@
         const view = button.dataset.view || 'entries';
         state.view = view;
         state.expert = '';
+        state.caseId = '';
         state.knowledgeOpen = KNOWLEDGE_VIEWS.has(view);
         state.category = '';
         state.status = button.dataset.status || '';
@@ -3166,6 +3514,7 @@
         $('#topbar')?.classList.toggle('hidden', view !== 'entries');
         if (view === 'entries') loadEntries();
         else if (view === 'inbox') renderInboxView();
+        else if (view === 'cases') renderCasesView();
         else if (view === 'weekly') renderWeeklyView();
         else if (view === 'summaries') renderSummariesView();
         else if (view === 'categories') renderCategoriesView();
@@ -3184,6 +3533,8 @@
       refreshCategories().catch(notifyError);
       if (state.view === 'entries') loadEntries();
       else if (state.view === 'inbox') renderInboxView();
+      else if (state.view === 'cases') renderCasesView();
+      else if (state.view === 'case') renderCaseView(state.caseId);
       else if (state.view === 'weekly') renderWeeklyView();
       else if (state.view === 'summaries') renderSummariesView();
       else if (state.view === 'categories') renderCategoriesView();
@@ -3361,6 +3712,9 @@
           } else if (state.listDirty && state.view === 'expert') {
             state.listDirty = false;
             renderExpertView(state.expert);
+          } else if (state.listDirty && state.view === 'case') {
+            state.listDirty = false;
+            renderCaseView(state.caseId);
           }
         }
       });
@@ -3416,6 +3770,8 @@
         loadEntries();
       }
     } else if (state.view === 'inbox') renderInboxView();
+    else if (state.view === 'cases') renderCasesView();
+    else if (state.view === 'case') renderCaseView(state.caseId);
     else if (state.view === 'weekly') renderWeeklyView();
     else if (state.view === 'summaries') renderSummariesView();
     else if (state.view === 'categories') renderCategoriesView();

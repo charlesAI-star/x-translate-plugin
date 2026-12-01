@@ -1,6 +1,6 @@
 # 个人助理 Agent
 
-本地个人助理 Agent，从知识库起步：接收浏览器扩展 [x-translate-plugin](../README.md) 的「超级复制」内容和手动收藏，完成整理、分类、分析、每周全量复盘，并提供 Web UI 和 CLI。当前已启用「知识管家」「想法教练」「任务回顾管家」和健康助手 v0（只在本机用规则识别指标，不调用模型）；后续按 [专家 Agent 契约](docs/agent-contract-v0.md) 逐步加入案例等其他专家。
+本地个人助理 Agent，从知识库起步：接收浏览器扩展 [x-translate-plugin](../README.md) 的「超级复制」内容和手动收藏，完成整理、分类、分析、每周全量复盘，并提供 Web UI 和 CLI。当前已启用「知识管家」「想法教练」「任务回顾管家」和健康助手 v0（只在本机用规则识别指标，不调用模型），并提供显式创建的跨专家案例工作区；后续按 [专家 Agent 契约](docs/agent-contract-v0.md) 继续扩展主助理、自动路由和更多专家。
 
 - 接收协议：[`docs/super-copy-agent-api.md`](../docs/super-copy-agent-api.md)（`POST /ingest`、`GET /health`）
 - 分析引擎：本机 **Claude Code CLI**（无 Anthropic API Key 也能用）
@@ -107,6 +107,7 @@ Agent 会禁用 Claude CLI 的工具（Bash、文件读写、Web 访问等），
   - 立即「完整分析」或「仅整理分类」；
   - 删除/恢复（软删除，进入回收站）；回收站中的条目可以「彻底删除」，同时清除数据库记录、原始 JSON 和 Markdown；条目正在整理时会提示「正在整理，请勿删除」，删除会终止当前 Claude CLI 调用，恢复后重新入队；删除确认也会再次提醒。
 - **专家**：查看已登记专家的领域、接受范围、启用状态、运行次数和最近运行；点击最近运行可打开对应内容。当前四个内置专家均已启用。已启用的专家卡片可以点「查看内容」，打开该专家的条目列表和梳理结果。
+- **案例**：跨专家的共享工作区，由你显式创建标题和想回答的问题。在案例页点「添加内容」从已有条目中选择，内容按专家分组展示，可随时「移出」；条目详情会显示「所属案例」，点击可直接回到案例。案例只建立关联，不复制或移动原文，也不会自动生成。
 - **每周报告**：查看历史周报、分类变化、手动分类被覆盖的条目、一级分类提案；可以取消/恢复任务或回滚本次分类调整。
 - **分类总结**：每次全量整理后按一级分类生成，可导出 Markdown。
 - **分类管理**：新建一级/二级分类、改名、归档；一级分类可切换「固定 / 取消固定」。固定分类的改名和归档由 Agent 生成提案，非固定分类由 Agent 直接执行。
@@ -213,6 +214,10 @@ node agent/cli.js status --endpoint http://127.0.0.1:8787 --token your-token
 | `GET` | `/api/bootstrap` | 首屏合并请求；未登录只返回登录状态，登录后含 `status/categories/agents`，`?entries=1` 时附带列表；支持 `agent_id` 过滤 |
 | `POST` | `/api/auth/logout` | 注销当前密码会话 |
 | `GET` | `/api/agents` | 专家注册表，含启用状态、范围、运行次数和最近运行 |
+| `GET/POST` | `/api/cases` | 案例列表 / 新建案例（`title`、可选 `question`） |
+| `GET/PATCH/DELETE` | `/api/cases/:id` | 案例详情（含按条目返回的内容）/ 修改标题、问题、状态 / 删除案例（不删除条目） |
+| `POST` | `/api/cases/:id/entries` | 把已有条目加入案例（`{ "entry_id": "..." }`） |
+| `DELETE` | `/api/cases/:id/entries/:entryId` | 把条目移出案例 |
 | `GET` | `/api/runs` | 运行轨迹，支持 `entry_id/agent_id/limit/offset` |
 | `GET` | `/api/runs/:id` | 单次运行详情 |
 | `GET` | `/api/settings` | 读取是否已设置密码 |
@@ -243,7 +248,7 @@ node agent/cli.js status --endpoint http://127.0.0.1:8787 --token your-token
 
 ```text
 agent/data/
-  kb.sqlite              # 条目、分类、笔记、任务、事件、提案、总结
+  kb.sqlite              # 条目、分类、笔记、任务、事件、提案、总结、案例关联
   captures/<date>/*.json # 原始 capture，先落盘再分析
   library/<一级>/<二级>/*.md
   library/_summaries/<分类 key>.md
@@ -252,7 +257,7 @@ agent/data/
 
 备份时复制整个 `agent/data/` 即可。`kb.sqlite` 使用 WAL，运行中复制建议先停止服务，或同时复制 `-wal` / `-shm` 文件。
 
-软删除会把条目移入回收站并移除 Markdown，capture JSON 仍保留；彻底删除（purge）会同时删除条目、笔记、事件、capture 记录和磁盘上的原始 JSON / Markdown，无法恢复。
+软删除会把条目移入回收站并移除 Markdown，capture JSON 仍保留；彻底删除（purge）会同时删除条目、笔记、事件、capture 记录和磁盘上的原始 JSON / Markdown，无法恢复。条目彻底删除后会自动从所有案例中移除；删除案例本身不会删除任何条目。
 
 ---
 

@@ -177,6 +177,22 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   duration_ms INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS cases (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  question TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS case_entries (
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (case_id, entry_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_entries_status ON entries(status);
 CREATE INDEX IF NOT EXISTS idx_entries_category ON entries(category_l1, category_l2);
 CREATE INDEX IF NOT EXISTS idx_entries_deleted ON entries(deleted_at);
@@ -190,6 +206,7 @@ CREATE INDEX IF NOT EXISTS idx_proposals_status ON proposals(status);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_entry ON agent_runs(entry_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_agent ON agent_runs(agent_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_status ON agent_runs(status);
+CREATE INDEX IF NOT EXISTS idx_case_entries_entry ON case_entries(entry_id);
 `;
 
 const DEFAULT_AGENTS = [

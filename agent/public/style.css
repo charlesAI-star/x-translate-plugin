@@ -783,6 +783,125 @@ textarea:focus {
   box-shadow: 0 8px 24px rgba(56, 42, 18, 0.1);
 }
 
+/* Cases */
+
+.case-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin: 4px 0 22px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.case-form .field {
+  margin: 0;
+}
+
+.case-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.case-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 15px 17px 13px;
+  box-shadow: var(--shadow-soft);
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.case-card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 24px rgba(56, 42, 18, 0.1);
+}
+
+.case-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.case-card-head h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.case-group {
+  margin-top: 24px;
+}
+
+.case-entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.case-entry-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.case-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.case-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.case-picker-row:hover {
+  border-color: var(--line-strong);
+}
+
+.case-picker-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.case-chip {
+  border: 0;
+  cursor: pointer;
+}
+
+@media (max-width: 720px) {
+  .case-form {
+    grid-template-columns: 1fr;
+  }
+
+  .case-entry-row {
+    grid-template-columns: 1fr;
+  }
+
+  .case-entry-row .btn {
+    justify-self: end;
+  }
+}
+
 .entry-card-top {
   display: flex;
   align-items: center;
@@ -1890,6 +2009,10 @@ button.run-trace-button:hover {
   .sidebar .nav {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .sidebar #global-nav {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .sidebar-links {

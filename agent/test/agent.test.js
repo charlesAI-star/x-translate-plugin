@@ -1012,6 +1012,87 @@ test('health assistant keeps records with no recognized metrics', async () => {
   await purgeEntry('x:tweet:health-2');
 });
 
+test('cases group entries across experts and survive detach/purge', async () => {
+  const knowledgeEntry = await api('/ingest', {
+    method: 'POST',
+    body: capture('x:tweet:case-knowledge-1', '案例里的知识内容。', 'save')
+  });
+  assert.equal(knowledgeEntry.status, 202);
+  const ideaEntry = await api('/ingest', {
+    method: 'POST',
+    body: { ...capture('x:tweet:case-idea-1', '案例里的想法内容。', 'save'), agentId: 'idea' }
+  });
+  assert.equal(ideaEntry.status, 202);
+
+  const created = await api('/api/cases', {
+    method: 'POST',
+    body: { title: '验证跨领域案例', question: '健康和任务如何互相影响？' }
+  });
+  assert.equal(created.status, 201);
+  const caseId = created.data.case.id;
+  assert.equal(created.data.case.entry_count, 0);
+  assert.equal(created.data.case.question, '健康和任务如何互相影响？');
+
+  let attached = await api(`/api/cases/${caseId}/entries`, {
+    method: 'POST',
+    body: { entry_id: 'x:tweet:case-knowledge-1' }
+  });
+  assert.equal(attached.status, 200);
+  assert.equal(attached.data.case.entry_count, 1);
+  assert.deepEqual(attached.data.case.agent_ids, ['knowledge']);
+
+  attached = await api(`/api/cases/${caseId}/entries`, {
+    method: 'POST',
+    body: { entry_id: 'x:tweet:case-idea-1' }
+  });
+  assert.equal(attached.data.case.entry_count, 2);
+  assert.deepEqual([...attached.data.case.agent_ids].sort(), ['idea', 'knowledge']);
+
+  const detail = await api(`/api/cases/${caseId}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.case.entries.length, 2);
+  assert.deepEqual(
+    [...new Set(detail.data.case.entries.map((item) => item.agent_id))].sort(),
+    ['idea', 'knowledge']
+  );
+
+  const list = await api('/api/cases');
+  const found = list.data.cases.find((item) => item.id === caseId);
+  assert.ok(found);
+  assert.equal(found.entry_count, 2);
+
+  const entryDetail = await api('/api/entries/' + encodeURIComponent('x:tweet:case-idea-1'));
+  assert.equal(entryDetail.data.entry.cases[0].id, caseId);
+
+  const detached = await api(
+    `/api/cases/${caseId}/entries/${encodeURIComponent('x:tweet:case-idea-1')}`,
+    { method: 'DELETE' }
+  );
+  assert.equal(detached.status, 200);
+  assert.equal(detached.data.case.entry_count, 1);
+
+  const renamed = await api(`/api/cases/${caseId}`, {
+    method: 'PATCH',
+    body: { title: '更新后的案例' }
+  });
+  assert.equal(renamed.data.case.title, '更新后的案例');
+
+  assert.equal((await api('/api/cases/case_missing')).status, 404);
+  assert.equal((await api('/api/cases/case_missing', { method: 'DELETE' })).status, 404);
+
+  await purgeEntry('x:tweet:case-knowledge-1');
+  const afterPurge = await api(`/api/cases/${caseId}`);
+  assert.equal(afterPurge.data.case.entry_count, 0);
+  assert.equal(afterPurge.data.case.entries.length, 0);
+
+  const deleted = await api(`/api/cases/${caseId}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.data.deleted, true);
+  assert.equal((await api(`/api/cases/${caseId}`)).status, 404);
+
+  await purgeEntry('x:tweet:case-idea-1');
+});
+
 test('re-sending the same id upgrades a saved entry', async () => {
   const result = await api('/ingest', {
     method: 'POST',
