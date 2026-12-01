@@ -55,7 +55,7 @@ function extractEntries(prompt) {
   }
 }
 
-setMockHandler(({ task, prompt }) => {
+const defaultMockHandler = ({ task, prompt }) => {
   llmCalls.push(task);
   if (task === 'single') {
     if (delayedEntry && String(prompt).includes(delayedEntry)) {
@@ -150,7 +150,15 @@ setMockHandler(({ task, prompt }) => {
     return { report_md: '# 测试周报\n\n本周一切正常。' };
   }
   throw new Error(`unexpected task ${task}`);
-});
+};
+
+setMockHandler(defaultMockHandler);
+
+function dateOffset(days) {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
 
 function capture(id, text, processingMode) {
   return {
@@ -1125,6 +1133,89 @@ test('assistant overview aggregates inbox, cases and recent runs', async () => {
 
   await purgeEntry('x:tweet:overview-1');
   await api(`/api/cases/${caseId}`, { method: 'DELETE' });
+});
+
+test('assistant overview builds a local daily and weekly task brief', async () => {
+  const before = (await api('/api/assistant')).data.tasks;
+  const beforeDay = before.day.counts;
+  const beforeWeek = before.week.counts;
+
+  setMockHandler(({ task, prompt }) => {
+    if (task !== 'task') return defaultMockHandler({ task, prompt });
+    llmCalls.push(task);
+    const text = String(prompt);
+    const base = {
+      title: '任务简报测试',
+      summary: '任务简报测试摘要。',
+      review_summary: '测试任务简报。',
+      tags: ['任务']
+    };
+    if (text.includes('任务简报A')) {
+      return {
+        ...base,
+        tasks: [
+          { title: '今天要交的部署说明', due: dateOffset(0), priority: 'high', next_action: '先写大纲' },
+          { title: '已经逾期的测试补全', due: dateOffset(-2), priority: 'medium', next_action: '今天补完' },
+          { title: '本周内的回顾整理', due: dateOffset(3), priority: 'low', next_action: '' }
+        ]
+      };
+    }
+    if (text.includes('任务简报B')) {
+      return {
+        ...base,
+        tasks: [
+          { title: '今天要交的部署说明', due: dateOffset(0), priority: 'high', next_action: '重复项' },
+          { title: '下周以后的季度规划', due: dateOffset(10), priority: 'medium', next_action: '' },
+          { title: '没有日期的资料整理', due: '下周', priority: 'low', next_action: '' }
+        ]
+      };
+    }
+    return { ...base, tasks: [] };
+  });
+
+  try {
+    for (const [id, marker] of [
+      ['x:tweet:task-brief-a', '任务简报A：今天要交部署说明，补完逾期测试，整理本周回顾。'],
+      ['x:tweet:task-brief-b', '任务简报B：部署说明重复记录，季度规划在下下周，资料整理没有日期。']
+    ]) {
+      const created = await api('/ingest', {
+        method: 'POST',
+        body: { ...capture(id, marker, 'full'), agentId: 'task' }
+      });
+      assert.equal(created.status, 202);
+      await waitStatus(id, ['ready']);
+    }
+
+    const tasks = (await api('/api/assistant')).data.tasks;
+    assert.equal(tasks.day.counts.overdue - beforeDay.overdue, 1);
+    assert.equal(tasks.day.counts.today - beforeDay.today, 1);
+    assert.equal(tasks.day.counts.unscheduled - beforeDay.unscheduled, 1);
+    assert.equal(tasks.day.counts.later - beforeDay.later, 1);
+    assert.equal(tasks.day.counts.total - beforeDay.total, 5);
+    assert.equal(tasks.week.counts.upcoming - beforeWeek.upcoming, 1);
+    assert.equal(tasks.week.counts.later - beforeWeek.later, 1);
+    assert.match(tasks.day.summary, /已逾期/);
+    assert.match(tasks.day.summary, /今天到期/);
+    assert.match(tasks.day.summary, /待安排/);
+    assert.match(tasks.week.summary, /未来 7 天到期/);
+    assert.ok(tasks.day.groups.overdue.some((item) => item.title === '已经逾期的测试补全'));
+    assert.ok(tasks.week.groups.upcoming.some((item) => item.title === '本周内的回顾整理'));
+    assert.ok(tasks.week.groups.unscheduled.some((item) => item.title === '没有日期的资料整理'));
+    const todayItem = tasks.day.groups.today.find((item) => item.title === '今天要交的部署说明');
+    assert.ok(todayItem);
+    assert.equal(todayItem.priority, 'high');
+    const duplicates = [
+      ...tasks.day.groups.overdue,
+      ...tasks.day.groups.today,
+      ...tasks.day.groups.unscheduled
+    ].filter((item) => item.title === '今天要交的部署说明');
+    assert.equal(duplicates.length, 1);
+    assert.ok(['x:tweet:task-brief-a', 'x:tweet:task-brief-b'].includes(duplicates[0].entry_id));
+  } finally {
+    setMockHandler(defaultMockHandler);
+    await purgeEntry('x:tweet:task-brief-a');
+    await purgeEntry('x:tweet:task-brief-b');
+  }
 });
 
 test('entries can be reassigned to another expert and reprocessed', async () => {

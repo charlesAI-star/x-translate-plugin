@@ -943,6 +943,74 @@
     return items.slice(0, 3);
   }
 
+  function taskBriefSection(tasks) {
+    const section = el('section', { class: 'assistant-tasks' });
+    const head = el('div', { class: 'assistant-section-head' });
+    head.append(el('h3', { text: '行动焦点' }));
+    const actions = el('div', { class: 'task-brief-actions' });
+    const dayBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '今天' });
+    const weekBtn = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: '本周' });
+    actions.append(dayBtn, weekBtn);
+    head.append(actions);
+    section.append(head);
+
+    const body = el('div', { class: 'task-brief-body' });
+    const render = (period) => {
+      dayBtn.className = period === 'day' ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-ghost';
+      weekBtn.className = period === 'week' ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-ghost';
+      clear(body);
+      const brief = tasks[period];
+      body.append(el('p', { class: 'task-brief-summary muted small', text: brief.summary }));
+      let shown = 0;
+      for (const [key, label] of [
+        ['overdue', '已逾期'],
+        ['today', '今天'],
+        ['upcoming', '未来 7 天'],
+        ['unscheduled', '待安排']
+      ]) {
+        const count = Number(brief.counts?.[key] || 0);
+        if (!count) continue;
+        shown += count;
+        const group = el('div', { class: 'task-brief-group' });
+        group.append(
+          el(
+            'h4',
+            {},
+            el('span', { text: label }),
+            el('span', { class: 'muted small', text: String(count) })
+          )
+        );
+        const list = el('div', { class: 'task-brief-list' });
+        for (const item of (brief.groups?.[key] || []).slice(0, 5)) {
+          const metas = [TASK_PRIORITY_LABELS[item.priority] || '中优先级'];
+          if (item.due) metas.push(item.due);
+          if (item.entry_title) metas.push(item.entry_title);
+          list.append(
+            el(
+              'button',
+              {
+                class: 'task-brief-item',
+                type: 'button',
+                onclick: () => openEntry(item.entry_id)
+              },
+              el('span', { class: 'task-brief-title', text: item.title }),
+              el('span', { class: 'task-brief-meta muted small', text: metas.join(' · ') })
+            )
+          );
+        }
+        group.append(list);
+        if (count > 5) group.append(el('p', { class: 'muted small', text: `还有 ${count - 5} 项` }));
+        body.append(group);
+      }
+      if (!shown) body.append(el('p', { class: 'muted small', text: '没有需要关注的行动项。' }));
+    };
+    dayBtn.onclick = () => render('day');
+    weekBtn.onclick = () => render('week');
+    render('day');
+    section.append(body);
+    return section;
+  }
+
   async function renderAssistantView() {
     const content = $('#content');
     if (!content) return;
@@ -1027,6 +1095,9 @@
       );
     }
     content.append(tileRow);
+
+    const taskBrief = data.tasks;
+    if (taskBrief?.day?.counts?.total) content.append(taskBriefSection(taskBrief));
 
     const inbox = data.inbox || [];
     if (inbox.length) {

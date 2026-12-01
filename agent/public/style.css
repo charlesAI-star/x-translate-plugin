@@ -826,6 +826,75 @@ textarea:focus {
   font-size: 15px;
 }
 
+/* Task brief */
+
+.assistant-tasks {
+  margin: 4px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.assistant-tasks .assistant-section-head {
+  margin: 0 0 4px;
+}
+
+.task-brief-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.task-brief-summary {
+  margin: 0 0 10px;
+}
+
+.task-brief-group + .task-brief-group {
+  margin-top: 10px;
+}
+
+.task-brief-group h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.task-brief-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.task-brief-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-brief-item:hover {
+  background: var(--panel);
+}
+
+.task-brief-title {
+  font-size: 13px;
+}
+
+.task-brief-meta {
+  font-size: 11px;
+}
+
 /* Cases */
 
 .case-form {
