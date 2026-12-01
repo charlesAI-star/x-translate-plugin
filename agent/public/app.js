@@ -1248,36 +1248,60 @@
     const section = el('section', { class: 'assistant-health' });
     const head = el('div', { class: 'assistant-section-head' });
     head.append(el('h3', { text: '健康趋势' }));
+    const actions = el('div', { class: 'task-brief-actions' });
+    const weekBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '近 7 天' });
+    const monthBtn = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: '近 30 天' });
+    actions.append(weekBtn, monthBtn);
+    head.append(actions);
     section.append(head);
-    section.append(el('p', { class: 'task-brief-summary muted small', text: health.summary || '' }));
+    const summary = el('p', { class: 'task-brief-summary muted small' });
     const list = el('div', { class: 'health-trend-list' });
-    for (const metric of health.week.metrics) {
-      let value;
-      if (metric.type === 'weight') {
-        value = `${formatTrendNumber(metric.latest)} ${metric.unit}`;
-        if (metric.change) {
-          value += ` · 较上次 ${metric.change > 0 ? '+' : ''}${metric.change} ${metric.unit}`;
+    const render = (period) => {
+      weekBtn.className = period === 'week' ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-ghost';
+      monthBtn.className = period === 'month' ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-ghost';
+      const data = health?.[period] || { metrics: [], entries: 0 };
+      const metrics = Array.isArray(data.metrics) ? data.metrics : [];
+      summary.textContent =
+        period === 'week'
+          ? health.summary || ''
+          : metrics.length
+            ? `近 30 天有 ${data.entries} 条健康记录。`
+            : '近 30 天还没有可统计的健康记录。';
+      clear(list);
+      for (const metric of metrics) {
+        let value;
+        if (metric.type === 'weight') {
+          value = `${formatTrendNumber(metric.latest)} ${metric.unit}`;
+          if (metric.change) {
+            value += ` · 较上次 ${metric.change > 0 ? '+' : ''}${metric.change} ${metric.unit}`;
+          }
+        } else if (metric.total != null) {
+          value = `共 ${formatTrendNumber(metric.total)} ${metric.unit}`;
+        } else {
+          value = `平均 ${formatTrendNumber(metric.average)} ${metric.unit}`;
         }
-      } else if (metric.total != null) {
-        value = `共 ${formatTrendNumber(metric.total)} ${metric.unit}`;
-      } else {
-        value = `平均 ${formatTrendNumber(metric.average)} ${metric.unit}`;
+        const meta = metric.count > 1 ? `${value} · ${metric.count} 次记录` : value;
+        list.append(
+          el(
+            'button',
+            {
+              class: 'task-brief-item',
+              type: 'button',
+              onclick: () => openEntry(metric.latest_entry_id)
+            },
+            el('span', { class: 'task-brief-title', text: metric.label }),
+            el('span', { class: 'task-brief-meta muted small', text: meta })
+          )
+        );
       }
-      const meta = metric.count > 1 ? `${value} · ${metric.count} 次记录` : value;
-      list.append(
-        el(
-          'button',
-          {
-            class: 'task-brief-item',
-            type: 'button',
-            onclick: () => openEntry(metric.latest_entry_id)
-          },
-          el('span', { class: 'task-brief-title', text: metric.label }),
-          el('span', { class: 'task-brief-meta muted small', text: meta })
-        )
-      );
-    }
-    section.append(list);
+      if (!metrics.length) {
+        list.append(el('p', { class: 'muted small', text: '这段时间还没有健康记录。' }));
+      }
+    };
+    weekBtn.onclick = () => render('week');
+    monthBtn.onclick = () => render('month');
+    render('week');
+    section.append(summary, list);
     section.append(el('p', { class: 'muted small', text: '仅在本机汇总，不构成医疗建议。' }));
     return section;
   }
@@ -1460,7 +1484,9 @@
     }
 
     const health = data.health;
-    if (health?.week?.metrics?.length) content.append(healthTrendsSection(health));
+    if (health?.week?.metrics?.length || health?.month?.metrics?.length) {
+      content.append(healthTrendsSection(health));
+    }
 
     const inbox = data.inbox || [];
     if (inbox.length) {
