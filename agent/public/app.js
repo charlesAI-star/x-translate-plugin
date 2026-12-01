@@ -1639,13 +1639,56 @@
         ['next_steps', '下一步'],
         ['open_questions', '开放问题']
       ];
+      const convertByKey = {
+        next_steps: { kind: 'next_step', label: '转为任务', done: '已转为任务' },
+        open_questions: { kind: 'open_question', label: '转为想法', done: '已转为想法' }
+      };
+      const entryIds = new Set((item.entries || []).map((entry) => entry.id));
       for (const [key, label] of groups) {
         const values = Array.isArray(content[key]) ? content[key] : [];
         if (!values.length) continue;
         const block = el('div', { class: 'case-artifact-list' });
         block.append(el('h4', { text: label }));
         const list = el('ul', {});
-        for (const value of values) list.append(el('li', { text: value }));
+        for (let index = 0; index < values.length; index += 1) {
+          const value = values[index];
+          const convert = convertByKey[key];
+          if (!convert) {
+            list.append(el('li', { text: value }));
+            continue;
+          }
+          const row = el('li', { class: 'case-artifact-action' });
+          row.append(el('span', { text: value }));
+          const convertedId = `${item.id}:artifact:${artifact.id}:${convert.kind}:${index}`;
+          const converted = entryIds.has(convertedId);
+          const convertBtn = el('button', {
+            class: 'btn btn-sm btn-ghost case-artifact-convert',
+            type: 'button',
+            text: converted ? convert.done : convert.label,
+            'aria-label': `${converted ? convert.done : convert.label}：${value}`
+          });
+          if (converted) {
+            convertBtn.onclick = () => openEntry(convertedId);
+          } else {
+            convertBtn.onclick = async () => {
+              const data = await convertArtifactItem(item.id, convert.kind, index, convertBtn);
+              if (!data) return;
+              convertBtn.textContent = convert.done;
+              convertBtn.setAttribute('aria-label', `${convert.done}：${value}`);
+              convertBtn.disabled = Boolean(data.created);
+              toast(
+                data.created
+                  ? convert.kind === 'next_step'
+                    ? '已创建任务条目，正在整理行动项'
+                    : '已创建想法条目，正在梳理'
+                  : '条目已存在'
+              );
+              if (data.entry_id) openEntry(data.entry_id);
+            };
+          }
+          row.append(convertBtn);
+          list.append(row);
+        }
         block.append(list);
         section.append(block);
       }
@@ -1671,6 +1714,20 @@
     button.addEventListener('click', () => generateCaseArtifact(item.id, button));
     section.append(el('div', { class: 'case-conclusion-actions' }, button));
     return section;
+  }
+
+  async function convertArtifactItem(caseId, kind, index, button) {
+    if (button) button.disabled = true;
+    try {
+      return await api(`/api/cases/${encodeURIComponent(caseId)}/artifact/convert`, {
+        method: 'POST',
+        body: { kind, index }
+      });
+    } catch (err) {
+      if (button) button.disabled = false;
+      notifyError(err);
+      return null;
+    }
   }
 
   async function generateCaseArtifact(caseId, button) {

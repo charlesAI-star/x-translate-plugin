@@ -1831,6 +1831,8 @@ test('cases group entries across experts and survive detach/purge', async () => 
 test('case artifacts summarize non-health entries and keep health content local', async () => {
   const knowledgeId = 'x:tweet:case-artifact-knowledge-1';
   const healthId = 'x:tweet:case-artifact-health-1';
+  let taskEntryId = '';
+  let ideaEntryId = '';
   const prompts = [];
   setMockHandler(({ task, prompt }) => {
     if (task !== 'case_artifact') return defaultMockHandler({ task, prompt });
@@ -1899,6 +1901,12 @@ test('case artifacts summarize non-health entries and keep health content local'
     const emptyRes = await api(`/api/cases/${emptyId}/artifact`, { method: 'POST', body: {} });
     assert.equal(emptyRes.status, 400);
     assert.equal(emptyRes.data.error.code, 'empty_case');
+    const noArtifact = await api(`/api/cases/${emptyId}/artifact/convert`, {
+      method: 'POST',
+      body: { kind: 'next_step', index: 0 }
+    });
+    assert.equal(noArtifact.status, 400);
+    assert.equal(noArtifact.data.error.code, 'no_artifact');
 
     const generated = await api(`/api/cases/${caseId}/artifact`, { method: 'POST', body: {} });
     assert.equal(generated.status, 201);
@@ -1906,6 +1914,58 @@ test('case artifacts summarize non-health entries and keep health content local'
     assert.equal(generated.data.artifact.model, 'mock');
     assert.equal(generated.data.artifact.content.summary, '案例纪要摘要。');
     assert.equal(generated.data.case.artifact.id, generated.data.artifact.id);
+
+    // 纪要里的下一步和开放问题可以转成任务/想法条目，并挂回案例。
+    taskEntryId = `${caseId}:artifact:${generated.data.artifact.id}:next_step:0`;
+    ideaEntryId = `${caseId}:artifact:${generated.data.artifact.id}:open_question:0`;
+    const convertedTask = await api(`/api/cases/${caseId}/artifact/convert`, {
+      method: 'POST',
+      body: { kind: 'next_step', index: 0 }
+    });
+    assert.equal(convertedTask.status, 200);
+    assert.equal(convertedTask.data.created, true);
+    assert.equal(convertedTask.data.entry_id, taskEntryId);
+    assert.equal(convertedTask.data.entry_type, 'task');
+    const taskEntry = await waitStatus(taskEntryId, ['ready']);
+    assert.equal(taskEntry.agent_id, 'task');
+    const taskCapture = getDb().prepare('SELECT text FROM captures WHERE id = ?').get(taskEntryId);
+    assert.match(taskCapture.text, /下一步：下一步一/);
+    assert.match(taskCapture.text, /案例纪要验证/);
+    const caseWithTask = await api(`/api/cases/${caseId}`);
+    assert.ok(caseWithTask.data.case.entries.some((entry) => entry.id === taskEntryId));
+
+    const duplicateTask = await api(`/api/cases/${caseId}/artifact/convert`, {
+      method: 'POST',
+      body: { kind: 'next_step', index: 0 }
+    });
+    assert.equal(duplicateTask.status, 200);
+    assert.equal(duplicateTask.data.created, false);
+
+    const convertedIdea = await api(`/api/cases/${caseId}/artifact/convert`, {
+      method: 'POST',
+      body: { kind: 'open_question', index: 0 }
+    });
+    assert.equal(convertedIdea.status, 200);
+    assert.equal(convertedIdea.data.entry_id, ideaEntryId);
+    assert.equal(convertedIdea.data.entry_type, 'idea');
+    const ideaEntry = await waitStatus(ideaEntryId, ['ready']);
+    assert.equal(ideaEntry.agent_id, 'idea');
+    const ideaCapture = getDb().prepare('SELECT text FROM captures WHERE id = ?').get(ideaEntryId);
+    assert.match(ideaCapture.text, /开放问题：问题一/);
+
+    const badKind = await api(`/api/cases/${caseId}/artifact/convert`, {
+      method: 'POST',
+      body: { kind: 'summary', index: 0 }
+    });
+    assert.equal(badKind.status, 400);
+    assert.equal(badKind.data.error.code, 'bad_kind');
+
+    const badIndex = await api(`/api/cases/${caseId}/artifact/convert`, {
+      method: 'POST',
+      body: { kind: 'next_step', index: 5 }
+    });
+    assert.equal(badIndex.status, 400);
+    assert.equal(badIndex.data.error.code, 'bad_index');
 
     assert.equal(prompts.length, 1);
     assert.match(prompts[0], /完整分析标题/);
@@ -1953,6 +2013,8 @@ test('case artifacts summarize non-health entries and keep health content local'
   } finally {
     setMockHandler(defaultMockHandler);
     getDb().prepare('DELETE FROM proposals WHERE id = ?').run('proposal-case-artifact-1');
+    if (taskEntryId) await purgeEntry(taskEntryId);
+    if (ideaEntryId) await purgeEntry(ideaEntryId);
     await purgeEntry(knowledgeId);
     await purgeEntry(healthId);
   }

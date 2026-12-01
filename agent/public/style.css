@@ -1075,6 +1075,21 @@ textarea:focus {
   margin-top: 10px;
 }
 
+.case-artifact-action {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.case-artifact-action span {
+  flex: 1;
+}
+
+.case-artifact-convert {
+  flex: 0 0 auto;
+}
+
 .case-artifact-list h4 {
   margin: 0 0 4px;
   font-size: 13px;
