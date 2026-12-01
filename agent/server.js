@@ -18,6 +18,7 @@ import { generateCaseArtifact } from './lib/case-artifact.js';
 import { convertIdeaToTask } from './lib/idea-convert.js';
 import { convertArtifactItem } from './lib/case-artifact-convert.js';
 import { buildAssistantBrief } from './lib/assistant-brief.js';
+import { buildAssistantReviewMarkdown } from './lib/assistant-review.js';
 import * as store from './lib/store.js';
 import {
   authMethod,
@@ -622,6 +623,15 @@ async function handleAssistantBrief(req, res) {
   const overview = store.getAssistantOverview();
   sendOk(res, {
     markdown: buildAssistantBrief(overview),
+    generated_at: new Date().toISOString()
+  });
+}
+
+async function handleAssistantReview(req, res) {
+  const review = store.getAssistantReview();
+  sendOk(res, {
+    review,
+    markdown: buildAssistantReviewMarkdown(review),
     generated_at: new Date().toISOString()
   });
 }
@@ -1344,6 +1354,10 @@ async function route(req, res) {
   if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res, url);
   if (pathname === '/api/assistant/brief') {
     if (method === 'GET') return handleAssistantBrief(req, res);
+    throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  }
+  if (pathname === '/api/assistant/review') {
+    if (method === 'GET') return handleAssistantReview(req, res);
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');
   }
   if (method === 'GET' && pathname === '/api/assistant') return handleAssistant(req, res);

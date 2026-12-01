@@ -769,7 +769,123 @@ export function getAssistantOverview() {
     health: getHealthTrends(),
     cases: cases.slice(0, 5),
     runs: runs.items,
-    recent: listEntries({ limit: 5, sort: 'updated' }).items
+    recent: listEntries({ limit: 5, sort: 'updated' }).items,
+    review: getAssistantReview()
+  };
+}
+
+// 每周回顾 v0：只在本机汇总最近一段时间的完成、想法、案例和健康变化，不调用模型、不写数据库。
+export function getAssistantReview({ days = 7, now = new Date() } = {}) {
+  const db = getDb();
+  const windowDays = Math.min(30, Math.max(1, Math.round(Number(days) || 7)));
+  const since = new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000).toISOString();
+
+  // 完成的任务：与任务简报使用相同的去重键，只保留窗口内勾选完成的行动项。
+  const completedByKey = new Map();
+  const taskRows = db
+    .prepare(
+      `SELECT id, title, analysis_json
+        FROM entries
+        WHERE agent_id = 'task' AND deleted_at IS NULL AND status = 'ready'
+          AND analysis_json IS NOT NULL`
+    )
+    .all();
+  for (const row of taskRows) {
+    const analysis = parseJson(row.analysis_json, {});
+    for (const raw of Array.isArray(analysis.tasks) ? analysis.tasks : []) {
+      const title = truncate(String(raw?.title || '').trim(), 160);
+      if (!title || !raw?.done || !raw?.done_at || raw.done_at < since) continue;
+      const key = taskDoneKey(raw);
+      const existing = completedByKey.get(key);
+      if (existing && existing.done_at >= raw.done_at) continue;
+      completedByKey.set(key, {
+        entry_id: row.id,
+        entry_title: row.title || '',
+        title,
+        due: normalizeTaskDue(raw?.due),
+        priority: ['high', 'medium', 'low'].includes(raw?.priority) ? raw.priority : 'medium',
+        done_at: raw.done_at
+      });
+    }
+  }
+  const completed = [...completedByKey.values()].sort((a, b) =>
+    String(b.done_at).localeCompare(String(a.done_at))
+  );
+
+  const ideaRows = db
+    .prepare(
+      `SELECT id, title, summary, analysis_json, created_at
+        FROM entries
+        WHERE agent_id = 'idea' AND deleted_at IS NULL AND created_at >= ?
+        ORDER BY created_at DESC`
+    )
+    .all(since);
+  const ideas = ideaRows.map((row) => {
+    const analysis = parseJson(row.analysis_json, {});
+    const stage = IDEA_STAGE_ORDER.find(([key]) => key === analysis.stage);
+    return {
+      entry_id: row.id,
+      title: truncate(row.title || '未命名想法', 160),
+      summary: truncate(String(row.summary || ''), 200),
+      stage: stage ? stage[0] : null,
+      stage_label: stage ? stage[1] : '',
+      created_at: row.created_at
+    };
+  });
+
+  const cases = db
+    .prepare(`${CASE_SELECT} WHERE ca.updated_at >= ? ORDER BY ca.updated_at DESC LIMIT 12`)
+    .all(since)
+    .map(caseRow);
+  const caseCreated = db.prepare('SELECT COUNT(*) AS c FROM cases WHERE created_at >= ?').get(since).c;
+  const caseUpdated = db.prepare('SELECT COUNT(*) AS c FROM cases WHERE updated_at >= ?').get(since).c;
+  const notesCount = db
+    .prepare('SELECT COUNT(*) AS c FROM case_notes WHERE created_at >= ?')
+    .get(since).c;
+  const artifactsCount = db
+    .prepare('SELECT COUNT(*) AS c FROM case_artifacts WHERE created_at >= ?')
+    .get(since).c;
+
+  const entryCount = db
+    .prepare('SELECT COUNT(*) AS c FROM entries WHERE deleted_at IS NULL AND created_at >= ?')
+    .get(since).c;
+  const runCount = db
+    .prepare('SELECT COUNT(*) AS c FROM agent_runs WHERE started_at >= ?')
+    .get(since).c;
+  const failedRuns = db
+    .prepare("SELECT COUNT(*) AS c FROM agent_runs WHERE started_at >= ? AND status = 'failed'")
+    .get(since).c;
+
+  const trends = getHealthTrends();
+  const healthPeriod = windowDays <= 7 ? trends.week : trends.month;
+  const healthSummary = healthPeriod.metrics.length
+    ? `近 ${healthPeriod.days} 天有 ${healthPeriod.entries} 条健康记录：${healthPeriod.metrics
+        .map(healthMetricSummary)
+        .join('，')}。`
+    : `近 ${healthPeriod.days} 天还没有可统计的健康记录。`;
+
+  return {
+    local_only: true,
+    days: windowDays,
+    since,
+    generated_at: now.toISOString(),
+    entries: { count: Number(entryCount) },
+    tasks: { completed_count: completed.length, items: completed.slice(0, 20) },
+    ideas: { count: ideas.length, items: ideas.slice(0, 20) },
+    cases: {
+      created_count: Number(caseCreated),
+      updated_count: Number(caseUpdated),
+      notes_count: Number(notesCount),
+      artifacts_count: Number(artifactsCount),
+      items: cases.map((item) => ({ ...item, is_new: item.created_at >= since }))
+    },
+    health: {
+      days: healthPeriod.days,
+      entries: healthPeriod.entries,
+      metrics: healthPeriod.metrics,
+      summary: healthSummary
+    },
+    runs: { count: Number(runCount), failed: Number(failedRuns) }
   };
 }
 
