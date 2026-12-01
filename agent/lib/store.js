@@ -461,6 +461,7 @@ export function getIdeaFollowUps() {
         .map((value) => truncate(String(value || '').trim(), 300))
         .filter(Boolean)
         .slice(0, 2),
+      converted_task_id: followUp.converted_task_id || null,
       updated_at: row.updated_at
     });
   }
@@ -505,6 +506,10 @@ export function setIdeaFollowUp(id, action, { days = 7 } = {}) {
     throw err;
   }
   const now = nowIso();
+  const previous =
+    entry.analysis?.follow_up && typeof entry.analysis.follow_up === 'object'
+      ? entry.analysis.follow_up
+      : {};
   let followUp;
   if (normalized === 'snooze') {
     const span = Math.min(Math.max(Number(days) || 7, 1), 30);
@@ -520,6 +525,7 @@ export function setIdeaFollowUp(id, action, { days = 7 } = {}) {
       updated_at: now
     };
   }
+  if (previous.converted_task_id) followUp.converted_task_id = previous.converted_task_id;
   const analysis = entry.analysis && typeof entry.analysis === 'object' ? entry.analysis : {};
   tx(() => {
     getDb()
@@ -530,6 +536,30 @@ export function setIdeaFollowUp(id, action, { days = 7 } = {}) {
       type: 'idea_follow_up',
       actor: 'user',
       payload: { action: normalized, snoozed_until: followUp.snoozed_until }
+    });
+  });
+  return getEntry(id);
+}
+
+// 想法转任务 v0：把新任务条目的 id 记在想法上，只写 analysis_json，不调用模型。
+export function markIdeaConvertedTask(id, taskEntryId) {
+  const entry = getEntry(id);
+  if (!entry) return null;
+  const now = nowIso();
+  const analysis = entry.analysis && typeof entry.analysis === 'object' ? entry.analysis : {};
+  const followUp =
+    analysis.follow_up && typeof analysis.follow_up === 'object' ? { ...analysis.follow_up } : {};
+  followUp.converted_task_id = String(taskEntryId);
+  followUp.updated_at = now;
+  tx(() => {
+    getDb()
+      .prepare('UPDATE entries SET analysis_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify({ ...analysis, follow_up: followUp }), now, String(id));
+    recordEvent({
+      entryId: String(id),
+      type: 'idea_convert',
+      actor: 'user',
+      payload: { task_entry_id: String(taskEntryId) }
     });
   });
   return getEntry(id);

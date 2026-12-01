@@ -15,6 +15,7 @@ import { getDb } from './lib/db.js';
 import { ingestCapture } from './lib/ingest.js';
 import { buildCaseBrief } from './lib/case-brief.js';
 import { generateCaseArtifact } from './lib/case-artifact.js';
+import { convertIdeaToTask } from './lib/idea-convert.js';
 import * as store from './lib/store.js';
 import {
   authMethod,
@@ -905,6 +906,27 @@ async function handleIdeaFollowUp(req, res, id) {
   sendOk(res, { entry: entryPayload(entry) });
 }
 
+async function handleIdeaConvert(req, res, id) {
+  await readJson(req);
+  let result;
+  try {
+    result = convertIdeaToTask(id);
+  } catch (err) {
+    const status = ['not_ready', 'task_in_trash'].includes(err.code)
+      ? 409
+      : err.code === 'not_found'
+        ? 404
+        : 400;
+    throw new HttpError(status, err.code || 'bad_request', err.message);
+  }
+  if (!result) throw new HttpError(404, 'not_found', '条目不存在');
+  sendOk(res, {
+    entry: entryPayload(result.idea),
+    task_entry_id: result.task_entry_id,
+    created: result.created
+  });
+}
+
 async function handleTaskComplete(req, res, id, index) {
   const body = await readJson(req);
   let entry;
@@ -1270,6 +1292,11 @@ async function route(req, res) {
   match = pathname.match(/^\/api\/cases\/([^/]+)$/);
   if (match) return handleCase(req, res, entryIdFromPath(match[1]), method);
 
+  match = pathname.match(/^\/api\/entries\/([^/]+)\/idea\/convert$/);
+  if (match) {
+    if (method === 'POST') return handleIdeaConvert(req, res, entryIdFromPath(match[1]));
+    throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  }
   match = pathname.match(/^\/api\/entries\/([^/]+)\/idea\/follow-up$/);
   if (match) {
     if (method === 'POST') return handleIdeaFollowUp(req, res, entryIdFromPath(match[1]));

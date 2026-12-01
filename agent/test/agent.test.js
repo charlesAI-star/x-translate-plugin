@@ -1249,6 +1249,90 @@ test('idea follow-up can be snoozed, archived and restored', async () => {
   }
 });
 
+test('an idea can be converted into a task entry', async () => {
+  const id = 'x:tweet:idea-convert-1';
+  const knowledgeId = 'x:tweet:idea-convert-not-idea-1';
+  const taskId = `${id}-task`;
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(id, '可执行的想法：把知识库改成任务清单。', 'full'),
+        agentId: 'idea'
+      }
+    });
+    const idea = await waitStatus(id, ['ready']);
+    assert.equal(idea.analysis.stage, 'exploring');
+    assert.equal(idea.analysis.next_steps[0], '先手动验证一周');
+
+    const converted = await api(`/api/entries/${encodeURIComponent(id)}/idea/convert`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(converted.status, 200);
+    assert.equal(converted.data.task_entry_id, taskId);
+    assert.equal(converted.data.created, true);
+    assert.equal(converted.data.entry.analysis.follow_up.converted_task_id, taskId);
+
+    const task = await waitStatus(taskId, ['ready']);
+    assert.equal(task.agent_id, 'task');
+    assert.equal(task.analysis.tasks.length, 2);
+
+    const stored = getDb().prepare('SELECT text, source_type FROM captures WHERE id = ?').get(taskId);
+    assert.equal(stored.source_type, 'note');
+    assert.match(stored.text, /核心想法/);
+    assert.match(stored.text, /先手动验证一周/);
+
+    const ideas = (await api('/api/assistant')).data.ideas;
+    const item = ideas.groups.flatMap((group) => group.items).find((entry) => entry.entry_id === id);
+    assert.equal(item.converted_task_id, taskId);
+
+    // 重复转换是幂等的，不会创建第二个任务。
+    const again = await api(`/api/entries/${encodeURIComponent(id)}/idea/convert`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(again.status, 200);
+    assert.equal(again.data.created, false);
+    assert.equal(again.data.task_entry_id, taskId);
+
+    // 暂缓后仍保留任务链接。
+    const snoozed = await api(`/api/entries/${encodeURIComponent(id)}/idea/follow-up`, {
+      method: 'POST',
+      body: { action: 'snooze' }
+    });
+    assert.equal(snoozed.data.entry.analysis.follow_up.converted_task_id, taskId);
+
+    // 只有想法条目可以转换。
+    await api('/ingest', {
+      method: 'POST',
+      body: capture(knowledgeId, '不是想法的内容。', 'save')
+    });
+    const notIdea = await api(`/api/entries/${encodeURIComponent(knowledgeId)}/idea/convert`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(notIdea.status, 400);
+    assert.equal(notIdea.data.error.code, 'not_idea');
+
+    // 对应任务在回收站时拒绝再次转换。
+    await api(`/api/entries/${encodeURIComponent(taskId)}`, {
+      method: 'PATCH',
+      body: { deleted: true }
+    });
+    const inTrash = await api(`/api/entries/${encodeURIComponent(id)}/idea/convert`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(inTrash.status, 409);
+    assert.equal(inTrash.data.error.code, 'task_in_trash');
+  } finally {
+    await purgeEntry(taskId);
+    await purgeEntry(id);
+    await purgeEntry(knowledgeId);
+  }
+});
+
 test('assistant home aggregates local health trends', async () => {
   const ids = ['x:tweet:health-trend-1', 'x:tweet:health-trend-2', 'x:tweet:health-trend-3'];
   const texts = [

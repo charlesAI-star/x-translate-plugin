@@ -973,6 +973,21 @@
     }
   }
 
+  async function convertIdeaToTaskAction(entryId, button) {
+    if (button) button.disabled = true;
+    try {
+      const data = await api(`/api/entries/${encodeURIComponent(entryId)}/idea/convert`, {
+        method: 'POST',
+        body: {}
+      });
+      return data;
+    } catch (err) {
+      if (button) button.disabled = false;
+      notifyError(err);
+      return null;
+    }
+  }
+
   function taskBriefSection(tasks) {
     const section = el('section', { class: 'assistant-tasks' });
     const head = el('div', { class: 'assistant-section-head' });
@@ -1107,6 +1122,32 @@
             renderAssistantView();
           }
         };
+        if (item.converted_task_id) {
+          const linked = el('button', {
+            class: 'task-done-btn',
+            type: 'button',
+            title: '打开已创建的任务条目',
+            text: '已转为任务'
+          });
+          linked.onclick = () => openEntry(item.converted_task_id);
+          row.append(linked);
+        } else {
+          const convertBtn = el('button', {
+            class: 'task-done-btn',
+            type: 'button',
+            title: '转为任务条目',
+            'aria-label': `转为任务：${item.title}`,
+            text: '转为任务'
+          });
+          convertBtn.onclick = async () => {
+            const data = await convertIdeaToTaskAction(item.entry_id, convertBtn);
+            if (data) {
+              toast(data.created ? '已创建任务条目，正在整理行动项' : '任务条目已存在');
+              renderAssistantView();
+            }
+          };
+          row.append(convertBtn);
+        }
         row.append(snoozeBtn);
         list.append(row);
       }
@@ -1997,6 +2038,23 @@
       }
     };
     const actions = el('div', { class: 'idea-followup-actions' });
+    if (followUp.converted_task_id) {
+      const linked = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: '已转为任务' });
+      linked.onclick = () => openEntry(followUp.converted_task_id);
+      actions.append(linked);
+    } else {
+      const convert = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: '转为任务' });
+      convert.onclick = async () => {
+        const data = await convertIdeaToTaskAction(entry.id, convert);
+        if (data) {
+          toast(data.created ? '已创建任务条目，正在整理行动项' : '任务条目已存在');
+          state.entry = data.entry;
+          renderEntryDetail();
+          if (state.view === 'assistant') renderAssistantView();
+        }
+      };
+      actions.append(convert);
+    }
     if (followUp.archived || snoozed) {
       const until = snoozed
         ? new Date(snoozed).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
