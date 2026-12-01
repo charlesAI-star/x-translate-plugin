@@ -20,6 +20,7 @@
   const MODE_LABELS = { save: '仅保存', classify: '仅整理', full: '完整分析' };
   const TASK_LABELS = { save: '保存', classify: '整理分类', full: '完整分析' };
   const KNOWLEDGE_VIEWS = new Set(['entries', 'weekly', 'summaries', 'categories']);
+  const KNOWLEDGE_AGENT = 'knowledge';
   const PHASE_LABELS = {
     scan: '扫描',
     govern: '分类治理',
@@ -335,7 +336,7 @@
   }
 
   async function refreshStatus() {
-    const data = await api('/api/status');
+    const data = await api(`/api/status?agent_id=${KNOWLEDGE_AGENT}`);
     applyStatus(data);
     return data;
   }
@@ -573,6 +574,7 @@
 
   function entriesQuery() {
     const params = new URLSearchParams();
+    params.set('agent_id', KNOWLEDGE_AGENT);
     if (state.q) params.set('q', state.q);
     if (state.category) params.set('category', state.category);
     if (state.status) params.set('status', state.status);
@@ -905,6 +907,7 @@
         )
       );
     }
+    badges.append(badge(agentName(entry.agent_id || KNOWLEDGE_AGENT), 'agent'));
     if (entry.category_source === 'manual') badges.append(badge('手动分类', 'manual'));
     if (entry.source?.type === 'note') badges.append(badge('手动笔记', 'mode'));
     badges.append(badge(MODE_LABELS[entry.processing_mode] || entry.processing_mode, 'mode'));
@@ -2840,7 +2843,7 @@
     });
 
     $('#btn-new-capture')?.addEventListener('click', () => {
-      window.location.href = '/capture';
+      window.location.href = '/capture?agent=knowledge';
     });
 
     $('#btn-logout')?.addEventListener('click', async () => {
@@ -2987,6 +2990,7 @@
     try {
       // 首屏把会话、状态、分类和列表合并成一次请求，减少远程访问的往返次数。
       const params = new URLSearchParams();
+      params.set('agent_id', KNOWLEDGE_AGENT);
       if (state.view === 'entries') {
         params.set('entries', '1');
         for (const [key, value] of entriesQuery()) params.set(key, value);

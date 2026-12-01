@@ -33,6 +33,7 @@ const authBadge = $('auth-badge');
 const logoutBtn = $('logout-btn');
 const captureForm = $('capture-form');
 const captureText = $('capture-text');
+const captureAgent = $('capture-agent');
 const captureMode = $('capture-mode');
 const sourceUrlInput = $('source-url');
 const imageFile = $('image-file');
@@ -52,6 +53,15 @@ const state = {
   saving: false,
   lastRange: null
 };
+
+// 入口可以通过 ?agent=knowledge 预选专家；未启用或未知的专家回退到默认值。
+const requestedAgent = new URLSearchParams(window.location.search).get('agent');
+if (requestedAgent && captureAgent) {
+  const option = [...captureAgent.options].find(
+    (item) => item.value === requestedAgent && !item.disabled
+  );
+  if (option) captureAgent.value = requestedAgent;
+}
 
 class ApiError extends Error {
   constructor(message, { code = '', status = 0 } = {}) {
@@ -536,6 +546,7 @@ function buildCapture() {
     schema: 'xtr.capture/1',
     id: makeId(),
     capturedAt: new Date().toISOString(),
+    agentId: captureAgent?.value || 'knowledge',
     processingMode: captureMode.value,
     source: {
       platform: 'manual',
@@ -595,6 +606,7 @@ function showResult(message) {
 function resetForm() {
   captureForm.reset();
   captureText.replaceChildren();
+  captureAgent.value = 'knowledge';
   captureMode.value = 'full';
   state.uploading = 0;
   state.saving = false;

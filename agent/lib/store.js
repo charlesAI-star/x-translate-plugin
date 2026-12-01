@@ -1065,7 +1065,7 @@ export function buildCategoryTree(options = {}) {
     .prepare(`SELECT * FROM categories WHERE status IN (${statuses.join(',')}) ORDER BY level ASC, sort_order ASC, name ASC`)
     .all();
   const countRows = db
-    .prepare('SELECT category_l1, category_l2, COUNT(*) AS c FROM entries WHERE deleted_at IS NULL GROUP BY category_l1, category_l2')
+    .prepare("SELECT category_l1, category_l2, COUNT(*) AS c FROM entries WHERE deleted_at IS NULL AND agent_id = 'knowledge' GROUP BY category_l1, category_l2")
     .all();
   const l1Total = new Map();
   const l2Count = new Map();

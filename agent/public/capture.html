@@ -17,7 +17,7 @@
         <span class="capture-mark" aria-hidden="true">知</span>
         <div>
           <h1>快速收藏</h1>
-          <p>粘贴文字、图片或链接，保存到本机知识库</p>
+          <p>粘贴文字、图片或链接，保存到本机个人助理</p>
         </div>
       </div>
       <div class="capture-auth">
@@ -86,6 +86,15 @@
         </label>
 
         <div class="capture-actions">
+          <label class="field capture-agent">
+            <span>保存到</span>
+            <select id="capture-agent">
+              <option value="knowledge">知识管家</option>
+              <option value="idea" disabled>想法教练（规划中）</option>
+              <option value="task" disabled>任务回顾管家（规划中）</option>
+              <option value="health" disabled>健康助手（规划中）</option>
+            </select>
+          </label>
           <label class="field capture-mode">
             <span>处理方式</span>
             <select id="capture-mode">
@@ -94,8 +103,9 @@
               <option value="save">仅保存，稍后整理</option>
             </select>
           </label>
-          <button class="btn btn-primary capture-save" type="submit" id="save-btn">保存到知识库</button>
+          <button class="btn btn-primary capture-save" type="submit" id="save-btn">保存</button>
         </div>
+        <p class="muted small capture-agent-hint">想法、任务和健康助手正在规划中，目前内容会保存到知识管家。</p>
         <p id="capture-error" class="capture-error hidden" role="alert"></p>
       </form>
 
