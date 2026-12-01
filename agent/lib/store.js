@@ -283,6 +283,36 @@ export function getInbox(options = {}) {
   };
 }
 
+export function getAssistantOverview() {
+  const db = getDb();
+  const inbox = getInbox({ limit: 5 });
+  const cases = listCases();
+  const runs = listAgentRuns({ limit: 5 });
+  const stats = getStats();
+  const today = formatDateLocal(new Date().toISOString());
+  const todayCount = db
+    .prepare("SELECT COUNT(*) AS c FROM entries WHERE deleted_at IS NULL AND date(created_at, 'localtime') = ?")
+    .get(today).c;
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const runs7d = db.prepare('SELECT COUNT(*) AS c FROM agent_runs WHERE started_at >= ?').get(since).c;
+  return {
+    counts: {
+      inbox: inbox.counts.entries,
+      proposals: inbox.counts.proposals,
+      pending: inbox.counts.total,
+      cases: cases.length,
+      casesEmpty: cases.filter((item) => item.entry_count === 0).length,
+      today: Number(todayCount),
+      runs7d: Number(runs7d),
+      failed: stats.byStatus.failed || 0
+    },
+    inbox: inbox.entries,
+    cases: cases.slice(0, 5),
+    runs: runs.items,
+    recent: listEntries({ limit: 5, sort: 'updated' }).items
+  };
+}
+
 /* Cases */
 
 const CASE_SELECT = `

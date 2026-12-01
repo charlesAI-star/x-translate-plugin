@@ -783,6 +783,49 @@ textarea:focus {
   box-shadow: 0 8px 24px rgba(56, 42, 18, 0.1);
 }
 
+/* Assistant home */
+
+.assistant-focus {
+  margin: 4px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.assistant-focus h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.assistant-focus-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assistant-focus-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.assistant-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 24px 0 10px;
+}
+
+.assistant-section-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
 /* Cases */
 
 .case-form {
@@ -2012,7 +2055,7 @@ button.run-trace-button:hover {
   }
 
   .sidebar #global-nav {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
   .sidebar-links {

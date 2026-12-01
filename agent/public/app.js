@@ -46,7 +46,7 @@
     authMethod: '',
     authMode: 'password',
     passwordConfigured: false,
-    view: 'entries',
+    view: 'assistant',
     category: '',
     status: '',
     deleted: false,
@@ -67,7 +67,7 @@
     expert: '',
     caseId: '',
     expandedCategories: loadExpandedCategories(),
-    knowledgeOpen: true,
+    knowledgeOpen: false,
     entry: null,
     weekly: null,
     currentWeekly: null,
@@ -881,6 +881,214 @@
           })
         );
       }
+    }
+  }
+
+  /* Assistant view */
+
+  function assistantGreeting() {
+    const hour = new Date().getHours();
+    if (hour < 6) return '夜深了';
+    if (hour < 12) return '早上好';
+    if (hour < 18) return '下午好';
+    return '晚上好';
+  }
+
+  function assistantDateLabel() {
+    return new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+  }
+
+  function goToGlobalView(view, options = {}) {
+    state.view = view;
+    state.expert = '';
+    state.caseId = '';
+    state.knowledgeOpen = Boolean(options.knowledge);
+    state.category = '';
+    state.status = options.status || '';
+    state.deleted = false;
+    state.q = '';
+    state.date = '';
+    updateNav();
+    $('#topbar')?.classList.toggle('hidden', view !== 'entries');
+    if (view === 'inbox') renderInboxView();
+    else if (view === 'cases') renderCasesView();
+    else if (view === 'agents') renderAgentsView();
+    else if (view === 'activity') renderActivityView();
+    else if (view === 'assistant') renderAssistantView();
+    else if (view === 'entries') loadEntries();
+  }
+
+  function assistantSuggestions(data) {
+    const counts = data.counts || {};
+    const items = [];
+    if (counts.pending) {
+      items.push({ text: `收件箱有 ${counts.pending} 项待处理。`, action: '去处理', view: 'inbox' });
+    }
+    if (counts.failed) {
+      items.push({ text: `有 ${counts.failed} 条内容处理失败。`, action: '去检查', view: 'entries', status: 'failed', knowledge: true });
+    }
+    if (counts.casesEmpty) {
+      items.push({ text: `有 ${counts.casesEmpty} 个案例还没有内容。`, action: '去添加', view: 'cases' });
+    }
+    if (!counts.today) {
+      items.push({ text: '今天还没有新增内容，可以记一条。', action: '新增内容', href: '/capture' });
+    }
+    if (!items.length) {
+      items.push({
+        text: `今天已新增 ${counts.today || 0} 条内容，近 7 天有 ${counts.runs7d || 0} 次专家运行。`,
+        action: '查看活跃记录',
+        view: 'activity'
+      });
+    }
+    return items.slice(0, 3);
+  }
+
+  async function renderAssistantView() {
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+    content.append(el('div', { class: 'skeleton', style: 'height:140px' }));
+    let data;
+    try {
+      data = await api('/api/assistant');
+    } catch (err) {
+      clear(content);
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '加载失败' }),
+          el('p', { text: err.message || '无法读取助理首页' })
+        )
+      );
+      return;
+    }
+    if (state.view !== 'assistant') return;
+    clear(content);
+    const counts = data.counts || {};
+    content.append(
+      el(
+        'div',
+        { class: 'page-head' },
+        el(
+          'div',
+          {},
+          el('h2', { text: `${assistantGreeting()}，这是你的助理首页` }),
+          el('p', {
+            text: `${assistantDateLabel()} · 今日新增 ${counts.today || 0} 条 · 近 7 天 ${counts.runs7d || 0} 次专家运行`
+          })
+        ),
+        el(
+          'div',
+          { class: 'page-actions' },
+          el('a', { class: 'btn btn-primary btn-sm', href: '/capture', text: '新增内容' }),
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            text: '收件箱',
+            onclick: () => goToGlobalView('inbox')
+          })
+        )
+      )
+    );
+
+    const focus = el('section', { class: 'assistant-focus' });
+    focus.append(el('h3', { text: '今日焦点' }));
+    const focusList = el('div', { class: 'assistant-focus-list' });
+    for (const item of assistantSuggestions(data)) {
+      const row = el('div', { class: 'assistant-focus-row' });
+      row.append(el('span', { text: item.text }));
+      if (item.href) {
+        row.append(el('a', { class: 'btn btn-sm btn-ghost', href: item.href, text: item.action }));
+      } else {
+        row.append(
+          el('button', {
+            class: 'btn btn-sm btn-ghost',
+            type: 'button',
+            text: item.action,
+            onclick: () => goToGlobalView(item.view, { status: item.status, knowledge: item.knowledge })
+          })
+        );
+      }
+      focusList.append(row);
+    }
+    focus.append(focusList);
+    content.append(focus);
+
+    const tileRow = el('div', { class: 'stat-row' });
+    for (const [label, value] of [
+      ['待处理', counts.pending || 0],
+      ['今日新增', counts.today || 0],
+      ['案例', counts.cases || 0],
+      ['近 7 天运行', counts.runs7d || 0]
+    ]) {
+      tileRow.append(
+        el('div', { class: 'stat-tile' }, el('strong', { text: String(value) }), el('span', { text: label }))
+      );
+    }
+    content.append(tileRow);
+
+    const inbox = data.inbox || [];
+    if (inbox.length) {
+      content.append(
+        el(
+          'div',
+          { class: 'assistant-section-head' },
+          el('h3', { text: '待整理内容' }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost',
+            type: 'button',
+            text: '查看收件箱',
+            onclick: () => goToGlobalView('inbox')
+          })
+        )
+      );
+      const list = el('div', { class: 'entry-list' });
+      for (const entry of inbox) list.append(entryCard(entry, { showAgent: true }));
+      content.append(list);
+    }
+
+    const cases = data.cases || [];
+    if (cases.length) {
+      content.append(
+        el(
+          'div',
+          { class: 'assistant-section-head' },
+          el('h3', { text: '最近案例' }),
+          el('button', {
+            class: 'btn btn-sm btn-ghost',
+            type: 'button',
+            text: '查看全部案例',
+            onclick: () => goToGlobalView('cases')
+          })
+        )
+      );
+      const grid = el('div', { class: 'case-grid' });
+      for (const item of cases.slice(0, 3)) grid.append(caseCard(item));
+      content.append(grid);
+    }
+
+    const runs = data.runs || [];
+    if (runs.length) {
+      content.append(el('div', { class: 'assistant-section-head' }, el('h3', { text: '最近运行' })));
+      const section = el('section', { class: 'detail-section agent-runs' });
+      const list = el('div', { class: 'run-trace-list' });
+      for (const run of runs) {
+        list.append(runTraceRow(run, { showEntry: true, onclick: () => openEntry(run.entry_id) }));
+      }
+      section.append(list);
+      content.append(section);
+    }
+
+    if (!inbox.length && !cases.length && !runs.length) {
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '助理还没有内容可以汇总' }),
+          el('p', { text: '打开 /capture 记下第一条内容，或使用浏览器扩展的「超级复制」。' })
+        )
+      );
     }
   }
 
@@ -3513,6 +3721,7 @@
         updateNav();
         $('#topbar')?.classList.toggle('hidden', view !== 'entries');
         if (view === 'entries') loadEntries();
+        else if (view === 'assistant') renderAssistantView();
         else if (view === 'inbox') renderInboxView();
         else if (view === 'cases') renderCasesView();
         else if (view === 'weekly') renderWeeklyView();
@@ -3532,6 +3741,7 @@
       refreshStatus().catch(notifyError);
       refreshCategories().catch(notifyError);
       if (state.view === 'entries') loadEntries();
+      else if (state.view === 'assistant') renderAssistantView();
       else if (state.view === 'inbox') renderInboxView();
       else if (state.view === 'cases') renderCasesView();
       else if (state.view === 'case') renderCaseView(state.caseId);
@@ -3715,6 +3925,9 @@
           } else if (state.listDirty && state.view === 'case') {
             state.listDirty = false;
             renderCaseView(state.caseId);
+          } else if (state.listDirty && state.view === 'assistant') {
+            state.listDirty = false;
+            renderAssistantView();
           }
         }
       });
@@ -3769,7 +3982,8 @@
       } else {
         loadEntries();
       }
-    } else if (state.view === 'inbox') renderInboxView();
+    } else if (state.view === 'assistant') renderAssistantView();
+    else if (state.view === 'inbox') renderInboxView();
     else if (state.view === 'cases') renderCasesView();
     else if (state.view === 'case') renderCaseView(state.caseId);
     else if (state.view === 'weekly') renderWeeklyView();

@@ -608,6 +608,10 @@ async function handleInbox(req, res, url) {
   sendOk(res, store.getInbox({ limit: query.limit }));
 }
 
+async function handleAssistant(req, res) {
+  sendOk(res, store.getAssistantOverview());
+}
+
 async function handleCases(req, res, method) {
   if (method === 'GET') {
     sendOk(res, { cases: store.listCases() });
@@ -1067,6 +1071,7 @@ async function route(req, res) {
   if (method === 'GET' && pathname === '/api/settings') return handleGetSettings(req, res);
   if (method === 'POST' && pathname === '/api/settings/password') return handleSetPassword(req, res);
   if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res, url);
+  if (method === 'GET' && pathname === '/api/assistant') return handleAssistant(req, res);
   if (method === 'GET' && pathname === '/api/inbox') return handleInbox(req, res, url);
   if (pathname === '/api/cases') {
     if (method === 'GET' || method === 'POST') return handleCases(req, res, method);
