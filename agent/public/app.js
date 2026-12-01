@@ -1064,6 +1064,48 @@
     return section;
   }
 
+  function healthTrendsSection(health) {
+    const section = el('section', { class: 'assistant-health' });
+    const head = el('div', { class: 'assistant-section-head' });
+    head.append(el('h3', { text: '健康趋势' }));
+    section.append(head);
+    section.append(el('p', { class: 'task-brief-summary muted small', text: health.summary || '' }));
+    const list = el('div', { class: 'health-trend-list' });
+    for (const metric of health.week.metrics) {
+      let value;
+      if (metric.type === 'weight') {
+        value = `${formatTrendNumber(metric.latest)} ${metric.unit}`;
+        if (metric.change) {
+          value += ` · 较上次 ${metric.change > 0 ? '+' : ''}${metric.change} ${metric.unit}`;
+        }
+      } else if (metric.total != null) {
+        value = `共 ${formatTrendNumber(metric.total)} ${metric.unit}`;
+      } else {
+        value = `平均 ${formatTrendNumber(metric.average)} ${metric.unit}`;
+      }
+      const meta = metric.count > 1 ? `${value} · ${metric.count} 次记录` : value;
+      list.append(
+        el(
+          'button',
+          {
+            class: 'task-brief-item',
+            type: 'button',
+            onclick: () => openEntry(metric.latest_entry_id)
+          },
+          el('span', { class: 'task-brief-title', text: metric.label }),
+          el('span', { class: 'task-brief-meta muted small', text: meta })
+        )
+      );
+    }
+    section.append(list);
+    section.append(el('p', { class: 'muted small', text: '仅在本机汇总，不构成医疗建议。' }));
+    return section;
+  }
+
+  function formatTrendNumber(value) {
+    return Number(value).toLocaleString('zh-CN');
+  }
+
   async function renderAssistantView() {
     const content = $('#content');
     if (!content) return;
@@ -1154,6 +1196,9 @@
 
     const ideas = data.ideas;
     if (ideas?.counts?.actionable || ideas?.counts?.validating) content.append(ideaFollowUpSection(ideas));
+
+    const health = data.health;
+    if (health?.week?.metrics?.length) content.append(healthTrendsSection(health));
 
     const inbox = data.inbox || [];
     if (inbox.length) {

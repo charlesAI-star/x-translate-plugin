@@ -1167,6 +1167,52 @@ test('assistant home groups ideas by stage for follow-up', async () => {
   }
 });
 
+test('assistant home aggregates local health trends', async () => {
+  const ids = ['x:tweet:health-trend-1', 'x:tweet:health-trend-2', 'x:tweet:health-trend-3'];
+  const texts = [
+    '昨晚睡眠 7.5 小时，体重 72.3 kg，跑步 30 分钟。',
+    '睡眠 8 小时，体重 71.8 kg，运动 40 分钟，8500 步。',
+    '静息心率 62 bpm。'
+  ];
+  try {
+    for (let index = 0; index < ids.length; index += 1) {
+      await api('/ingest', {
+        method: 'POST',
+        body: {
+          ...capture(ids[index], texts[index], 'full'),
+          agentId: 'health'
+        }
+      });
+      await waitStatus(ids[index], ['ready']);
+    }
+    const day = 24 * 60 * 60 * 1000;
+    const updateCreatedAt = getDb().prepare('UPDATE entries SET created_at = ? WHERE id = ?');
+    updateCreatedAt.run(new Date(Date.now() - 3 * day).toISOString(), ids[0]);
+    updateCreatedAt.run(new Date(Date.now() - 2 * day).toISOString(), ids[1]);
+    updateCreatedAt.run(new Date(Date.now() - 1 * day).toISOString(), ids[2]);
+
+    const overview = await api('/api/assistant');
+    const health = overview.data.health;
+    assert.equal(health.local_only, true);
+    assert.equal(health.week.entries, 3);
+    const byType = Object.fromEntries(health.week.metrics.map((metric) => [metric.type, metric]));
+    assert.equal(byType.sleep.count, 2);
+    assert.equal(byType.sleep.average, 7.8);
+    assert.equal(byType.sleep.unit, '小时');
+    assert.equal(byType.sleep.latest_entry_id, ids[1]);
+    assert.equal(byType.weight.latest, 71.8);
+    assert.equal(byType.weight.change, -0.5);
+    assert.equal(byType.weight.latest_entry_id, ids[1]);
+    assert.equal(byType.exercise.total, 70);
+    assert.equal(byType.steps.total, 8500);
+    assert.equal(byType.heart_rate.average, 62);
+    assert.match(health.summary, /睡眠平均 7.8 小时/);
+    assert.match(health.summary, /运动共 70 分钟/);
+  } finally {
+    for (const id of ids) await purgeEntry(id);
+  }
+});
+
 test('task review extracts action items and records a trace', async () => {
   const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats.total;
   const created = await api('/ingest', {

@@ -829,7 +829,8 @@ textarea:focus {
 /* Task brief */
 
 .assistant-tasks,
-.assistant-ideas {
+.assistant-ideas,
+.assistant-health {
   margin: 4px 0 18px;
   padding: 14px 16px;
   border: 1px solid var(--line);
@@ -838,7 +839,8 @@ textarea:focus {
 }
 
 .assistant-tasks .assistant-section-head,
-.assistant-ideas .assistant-section-head {
+.assistant-ideas .assistant-section-head,
+.assistant-health .assistant-section-head {
   margin: 0 0 4px;
 }
 
@@ -870,6 +872,13 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.health-trend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
 }
 
 .task-brief-item {
