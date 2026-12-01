@@ -1097,6 +1097,7 @@ textarea:focus {
   margin-top: 24px;
 }
 
+.case-progress,
 .case-conclusion,
 .case-notes,
 .case-artifact {
@@ -1107,17 +1108,39 @@ textarea:focus {
   background: var(--panel-2);
 }
 
+.case-progress .assistant-section-head,
 .case-conclusion .assistant-section-head,
 .case-notes .assistant-section-head,
 .case-artifact .assistant-section-head {
   margin: 0 0 8px;
 }
 
+.case-progress .assistant-section-head h3,
 .case-conclusion .assistant-section-head h3,
 .case-notes .assistant-section-head h3,
 .case-artifact .assistant-section-head h3 {
   margin: 0;
   font-size: 15px;
+}
+
+.case-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.case-progress-recent {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.case-progress-recent h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .case-note-body {

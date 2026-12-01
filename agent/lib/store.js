@@ -4,6 +4,7 @@ import { getDb, tx } from './db.js';
 import { capturesDir, uploadsDir } from './config.js';
 import { formatDateLocal, nowIso, parseJson, randomKey, safeFileId, truncate } from './util.js';
 import { buildReviewNextSteps } from './assistant-followups.js';
+import { buildCaseProgress } from './case-progress.js';
 
 const ENTRY_FROM = `
   FROM entries e
@@ -12,7 +13,7 @@ const ENTRY_FROM = `
   LEFT JOIN categories c2 ON c2.key = e.category_l2
 `;
 
-function entrySelect(includeText) {
+function entrySelect(includeText, extraColumns = '') {
   return `
     SELECT
       e.id, e.agent_id, e.title, e.summary, e.category_l1, e.category_l2,
@@ -23,6 +24,7 @@ function entrySelect(includeText) {
       c.published_at, c.language, c.captured_at, c.title AS capture_title,
       c.text_format, c.truncated, c.links_json, c.quoted_json, c.media_json, c.thread_json,
       ${includeText ? 'c.text,' : ''}
+      ${extraColumns ? `${extraColumns},` : ''}
       c1.name AS l1_name, c2.name AS l2_name,
       (SELECT COUNT(*) FROM notes n WHERE n.entry_id = e.id) AS note_count
   `;
@@ -1037,18 +1039,22 @@ export function getCase(id) {
   if (!row) return null;
   const rows = db
     .prepare(
-      `${entrySelect(false)} ${ENTRY_FROM}
+      `${entrySelect(false, 'ce.added_at AS case_added_at')} ${ENTRY_FROM}
         JOIN case_entries ce ON ce.entry_id = e.id
         WHERE ce.case_id = ? AND e.deleted_at IS NULL
         ORDER BY ce.added_at DESC`
     )
     .all(String(id));
-  return {
+  const item = {
     ...caseRow(row),
-    entries: rows.map((entry) => rowToEntry(entry)),
+    entries: rows.map((entry) => ({
+      ...rowToEntry(entry),
+      added_at: entry.case_added_at || entry.updated_at
+    })),
     notes: listCaseNotes(id),
     artifact: getLatestCaseArtifact(id)
   };
+  return { ...item, progress: buildCaseProgress(item) };
 }
 
 export function createCase({ title, question = '' }) {
