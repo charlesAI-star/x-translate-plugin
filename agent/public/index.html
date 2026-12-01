@@ -20,53 +20,74 @@
           </div>
         </div>
 
-        <button id="btn-run-weekly" class="btn btn-primary btn-block">开始每周整理</button>
+        <button id="btn-new-capture" class="btn btn-primary btn-block capture-cta" type="button">
+          <span class="capture-plus" aria-hidden="true">＋</span>
+          <span>新增内容</span>
+        </button>
 
-        <nav class="nav" id="main-nav">
-          <button class="nav-item active" data-view="entries" data-status="">
-            <span>全部内容</span><span class="nav-count" id="count-all">0</span>
-          </button>
-          <button class="nav-item" data-view="entries" data-status="pending,processing">
-            <span>待整理</span><span class="nav-count" id="count-pending">0</span>
-          </button>
-          <button class="nav-item" data-view="entries" data-status="saved">
-            <span>仅保存</span><span class="nav-count" id="count-saved">0</span>
-          </button>
-          <button class="nav-item" data-view="entries" data-status="classified">
-            <span>待分析</span><span class="nav-count" id="count-classified">0</span>
-          </button>
-          <button class="nav-item" data-view="entries" data-status="ready">
-            <span>已分析</span><span class="nav-count" id="count-ready">0</span>
-          </button>
-          <button class="nav-item" data-view="entries" data-status="failed">
-            <span>失败</span><span class="nav-count" id="count-failed">0</span>
-          </button>
-        </nav>
-
-        <div class="sidebar-section">
-          <div class="section-head">
-            <span>分类</span>
-            <button id="btn-add-category" class="icon-btn" title="新建分类" aria-label="新建分类">+</button>
-          </div>
-          <div id="category-tree" class="category-tree">
-            <div class="muted small">加载中…</div>
-          </div>
-        </div>
-
-        <div class="sidebar-section sidebar-links">
-          <button class="nav-item" id="btn-new-capture"><span>新增内容</span><span class="nav-count">＋</span></button>
-          <button class="nav-item" data-view="activity"><span>活跃记录</span></button>
-          <button class="nav-item" data-view="weekly">
-            <span>每周报告</span><span class="nav-count warn hidden" id="count-proposals">0</span>
-          </button>
+        <nav class="nav nav-global" id="global-nav">
           <button class="nav-item" data-view="agents">
             <span>专家</span><span class="nav-count" id="count-agents">0</span>
           </button>
-          <button class="nav-item" data-view="summaries"><span>分类总结</span></button>
-          <button class="nav-item" data-view="categories"><span>分类管理</span></button>
-          <button class="nav-item" data-view="entries" data-deleted="1">
-            <span>回收站</span><span class="nav-count" id="count-deleted">0</span>
+          <button class="nav-item" data-view="activity"><span>活跃记录</span></button>
+        </nav>
+
+        <div class="sidebar-section knowledge-section" id="knowledge-section">
+          <button
+            class="section-head knowledge-head"
+            id="knowledge-toggle"
+            type="button"
+            aria-expanded="true"
+            aria-controls="knowledge-body"
+          >
+            <span class="knowledge-title">知识管家</span>
+            <span class="knowledge-state" id="knowledge-state">已启用</span>
+            <span class="nav-count warn hidden" id="knowledge-alert">0</span>
+            <span class="knowledge-chevron" aria-hidden="true"></span>
           </button>
+          <div class="knowledge-body" id="knowledge-body">
+            <nav class="nav" id="knowledge-nav">
+              <button class="nav-item active" data-view="entries" data-status="">
+                <span>全部内容</span><span class="nav-count" id="count-all">0</span>
+              </button>
+              <button class="nav-item" data-view="entries" data-status="pending,processing">
+                <span>待整理</span><span class="nav-count" id="count-pending">0</span>
+              </button>
+              <button class="nav-item" data-view="entries" data-status="saved">
+                <span>仅保存</span><span class="nav-count" id="count-saved">0</span>
+              </button>
+              <button class="nav-item" data-view="entries" data-status="classified">
+                <span>待分析</span><span class="nav-count" id="count-classified">0</span>
+              </button>
+              <button class="nav-item" data-view="entries" data-status="ready">
+                <span>已分析</span><span class="nav-count" id="count-ready">0</span>
+              </button>
+              <button class="nav-item" data-view="entries" data-status="failed">
+                <span>失败</span><span class="nav-count" id="count-failed">0</span>
+              </button>
+            </nav>
+
+            <div class="category-block">
+              <div class="section-head section-head-sub">
+                <span>分类</span>
+                <button id="btn-add-category" class="icon-btn" title="新建分类" aria-label="新建分类">+</button>
+              </div>
+              <div id="category-tree" class="category-tree">
+                <div class="muted small">加载中…</div>
+              </div>
+            </div>
+
+            <div class="sidebar-links knowledge-links">
+              <button class="nav-item" data-view="weekly">
+                <span>每周报告</span><span class="nav-count warn hidden" id="count-proposals">0</span>
+              </button>
+              <button class="nav-item" data-view="summaries"><span>分类总结</span></button>
+              <button class="nav-item" data-view="categories"><span>分类管理</span></button>
+              <button class="nav-item" data-view="entries" data-deleted="1">
+                <span>回收站</span><span class="nav-count" id="count-deleted">0</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <footer class="sidebar-foot">

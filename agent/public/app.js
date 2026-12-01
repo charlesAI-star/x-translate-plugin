@@ -19,6 +19,7 @@
   };
   const MODE_LABELS = { save: '仅保存', classify: '仅整理', full: '完整分析' };
   const TASK_LABELS = { save: '保存', classify: '整理分类', full: '完整分析' };
+  const KNOWLEDGE_VIEWS = new Set(['entries', 'weekly', 'summaries', 'categories']);
   const PHASE_LABELS = {
     scan: '扫描',
     govern: '分类治理',
@@ -53,6 +54,7 @@
     agents: [],
     pendingProposals: [],
     expandedCategories: loadExpandedCategories(),
+    knowledgeOpen: true,
     entry: null,
     weekly: null,
     currentWeekly: null,
@@ -329,7 +331,6 @@
     state.currentWeekly = data.currentWeekly;
     updateCounts();
     updateLlmStatus(data.llm);
-    updateRunButton();
     if (state.currentWeekly) startWeeklyPolling();
   }
 
@@ -354,8 +355,13 @@
     set('#count-ready', by.ready);
     set('#count-failed', by.failed);
     set('#count-deleted', stats.deleted);
-    set('#count-proposals', stats.pendingProposals);
-    $('#count-proposals')?.classList.toggle('hidden', !stats.pendingProposals);
+    const proposals = Number(stats.pendingProposals || 0);
+    for (const id of ['#count-proposals', '#knowledge-alert']) {
+      const node = $(id);
+      if (!node) continue;
+      node.textContent = String(proposals);
+      node.classList.toggle('hidden', !proposals);
+    }
   }
 
   function updateLlmStatus(llm) {
@@ -371,26 +377,17 @@
     node.title = ok ? `引擎：${llm.provider || 'claude-cli'}` : '请检查 claude 命令是否可用';
   }
 
-  function updateRunButton() {
-    const button = $('#btn-run-weekly');
-    if (!button) return;
-    if (state.currentWeekly) {
-      button.textContent = '查看正在进行的整理';
-    } else {
-      button.textContent = '开始每周整理';
-    }
-  }
-
   function applyCategories(data) {
     state.tree = data.tree || [];
     state.all = data.all || [];
     state.pendingProposals = data.pendingProposals || [];
     renderCategoryTree();
     const count = state.pendingProposals.length;
-    const badgeNode = $('#count-proposals');
-    if (badgeNode) {
-      badgeNode.textContent = String(count);
-      badgeNode.classList.toggle('hidden', !count);
+    for (const id of ['#count-proposals', '#knowledge-alert']) {
+      const node = $(id);
+      if (!node) continue;
+      node.textContent = String(count);
+      node.classList.toggle('hidden', !count);
     }
   }
 
@@ -403,6 +400,13 @@
   function applyAgents(agents) {
     state.agents = Array.isArray(agents) ? agents : [];
     updateAgentCount();
+    const stateNode = $('#knowledge-state');
+    if (stateNode) {
+      const knowledge = state.agents.find((agent) => agent.id === 'knowledge');
+      const enabled = knowledge ? knowledge.enabled : true;
+      stateNode.textContent = enabled ? '已启用' : '未启用';
+      stateNode.classList.toggle('off', !enabled);
+    }
   }
 
   function updateAgentCount() {
@@ -532,7 +536,16 @@
     loadEntries();
   }
 
+  function syncKnowledgeSection() {
+    const section = $('#knowledge-section');
+    const toggle = $('#knowledge-toggle');
+    if (!section) return;
+    section.classList.toggle('collapsed', !state.knowledgeOpen);
+    if (toggle) toggle.setAttribute('aria-expanded', state.knowledgeOpen ? 'true' : 'false');
+  }
+
   function updateNav() {
+    syncKnowledgeSection();
     $$('.nav-item').forEach((button) => button.classList.remove('active'));
     if (state.date) return;
     if (state.view === 'entries') {
@@ -1820,7 +1833,6 @@
     state.weekly = weekly;
     state.pendingProposals = proposals.proposals || [];
     state.currentWeekly = weekly.current || null;
-    updateRunButton();
     if (state.currentWeekly) startWeeklyPolling();
     return weekly;
   }
@@ -2003,7 +2015,6 @@
         const data = await api('/api/weekly/current');
         const run = data.run;
         state.currentWeekly = run && ['running', 'interrupted'].includes(run.status) ? run : null;
-        updateRunButton();
         if (!state.currentWeekly) {
           stopWeeklyPolling();
           await refreshStatus().catch(() => {});
@@ -2761,6 +2772,7 @@
       button.addEventListener('click', () => {
         const view = button.dataset.view || 'entries';
         state.view = view;
+        state.knowledgeOpen = KNOWLEDGE_VIEWS.has(view);
         state.category = '';
         state.status = button.dataset.status || '';
         state.deleted = button.dataset.deleted === '1';
@@ -2784,6 +2796,11 @@
       });
     }
 
+    $('#knowledge-toggle')?.addEventListener('click', () => {
+      state.knowledgeOpen = !state.knowledgeOpen;
+      syncKnowledgeSection();
+    });
+
     $('#btn-refresh')?.addEventListener('click', () => {
       refreshStatus().catch(notifyError);
       refreshCategories().catch(notifyError);
@@ -2804,6 +2821,7 @@
         state.items = [];
         if (state.view !== 'entries') {
           state.view = 'entries';
+          state.knowledgeOpen = true;
           state.category = '';
           state.status = '';
           state.deleted = false;
@@ -2819,17 +2837,6 @@
       state.sort = event.target.value;
       state.items = [];
       loadEntries();
-    });
-
-    $('#btn-run-weekly')?.addEventListener('click', () => {
-      state.view = 'weekly';
-      state.category = '';
-      state.status = '';
-      state.deleted = false;
-      state.date = '';
-      updateNav();
-      $('#topbar')?.classList.add('hidden');
-      renderWeeklyView();
     });
 
     $('#btn-new-capture')?.addEventListener('click', () => {
