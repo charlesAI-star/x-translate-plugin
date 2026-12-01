@@ -400,6 +400,61 @@ export function getTaskBrief(now = new Date()) {
   };
 }
 
+const IDEA_STAGE_ORDER = [
+  ['actionable', '可以行动'],
+  ['validating', '验证中'],
+  ['exploring', '发散中'],
+  ['seed', '种子']
+];
+
+// 想法跟进 v0：只读汇总已整理想法的阶段、下一步和问题，不调用模型、不写数据库。
+export function getIdeaFollowUps() {
+  const rows = getDb()
+    .prepare(
+      `SELECT id, title, summary, analysis_json, updated_at
+        FROM entries
+        WHERE agent_id = 'idea' AND deleted_at IS NULL AND status = 'ready'
+          AND analysis_json IS NOT NULL
+        ORDER BY updated_at DESC`
+    )
+    .all();
+  const groups = IDEA_STAGE_ORDER.map(([stage, label]) => ({ stage, label, count: 0, items: [] }));
+  const byStage = new Map(groups.map((group) => [group.stage, group]));
+  for (const row of rows) {
+    const analysis = parseJson(row.analysis_json, {});
+    const stage = byStage.has(analysis.stage) ? analysis.stage : 'seed';
+    const group = byStage.get(stage);
+    group.count += 1;
+    if (group.items.length >= 8) continue;
+    group.items.push({
+      entry_id: row.id,
+      title: truncate(row.title || '未命名想法', 160),
+      summary: truncate(row.summary || '', 240),
+      next_steps: (Array.isArray(analysis.next_steps) ? analysis.next_steps : [])
+        .map((value) => truncate(String(value || '').trim(), 300))
+        .filter(Boolean)
+        .slice(0, 3),
+      questions: (Array.isArray(analysis.questions) ? analysis.questions : [])
+        .map((value) => truncate(String(value || '').trim(), 300))
+        .filter(Boolean)
+        .slice(0, 2),
+      updated_at: row.updated_at
+    });
+  }
+  const counts = {
+    total: groups.reduce((sum, group) => sum + group.count, 0),
+    ...Object.fromEntries(groups.map((group) => [group.stage, group.count]))
+  };
+  const parts = groups
+    .filter((group) => group.count)
+    .map((group) => `${group.count} 个${group.label}`);
+  return {
+    counts,
+    groups,
+    summary: counts.total ? `共 ${counts.total} 个想法：${parts.join('，')}。` : '还没有需要跟进的想法。'
+  };
+}
+
 export function getAssistantOverview() {
   const db = getDb();
   const inbox = getInbox({ limit: 5 });
@@ -425,6 +480,7 @@ export function getAssistantOverview() {
     },
     inbox: inbox.entries,
     tasks: getTaskBrief(),
+    ideas: getIdeaFollowUps(),
     cases: cases.slice(0, 5),
     runs: runs.items,
     recent: listEntries({ limit: 5, sort: 'updated' }).items

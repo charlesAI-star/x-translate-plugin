@@ -1105,6 +1105,68 @@ test('low-confidence results ask whether to keep or retry', async () => {
   }
 });
 
+test('assistant home groups ideas by stage for follow-up', async () => {
+  const actionableId = 'x:tweet:idea-followup-1';
+  const validatingId = 'x:tweet:idea-followup-2';
+  setMockHandler(({ task, prompt }) => {
+    if (task !== 'idea') return defaultMockHandler({ task, prompt });
+    const base = defaultMockHandler({ task, prompt });
+    if (String(prompt).includes('要落地的想法')) {
+      return {
+        ...base,
+        title: '可落地的想法',
+        stage: 'actionable',
+        next_steps: ['写一版原型'],
+        questions: ['先做哪个场景？'],
+        confidence: 0.9
+      };
+    }
+    return {
+      ...base,
+      title: '还在验证的想法',
+      stage: 'validating',
+      next_steps: ['找三个人聊聊'],
+      confidence: 0.9
+    };
+  });
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(actionableId, '要落地的想法：先做最小个人助理。', 'full'),
+        agentId: 'idea'
+      }
+    });
+    await waitStatus(actionableId, ['ready']);
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(validatingId, '还在验证的想法：先找用户聊聊。', 'full'),
+        agentId: 'idea'
+      }
+    });
+    await waitStatus(validatingId, ['ready']);
+
+    const overview = await api('/api/assistant');
+    const ideas = overview.data.ideas;
+    assert.ok(ideas.counts.total >= 2);
+    assert.ok(ideas.counts.actionable >= 1);
+    assert.ok(ideas.counts.validating >= 1);
+    const actionable = ideas.groups.find((group) => group.stage === 'actionable');
+    const item = actionable.items.find((entry) => entry.entry_id === actionableId);
+    assert.ok(item);
+    assert.equal(item.title, '可落地的想法');
+    assert.deepEqual(item.next_steps, ['写一版原型']);
+    assert.deepEqual(item.questions, ['先做哪个场景？']);
+    assert.equal(ideas.groups[0].stage, 'actionable');
+    assert.match(ideas.summary, /个可以行动/);
+  } finally {
+    setMockHandler(defaultMockHandler);
+    await purgeEntry(actionableId);
+    await purgeEntry(validatingId);
+  }
+});
+
 test('task review extracts action items and records a trace', async () => {
   const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats.total;
   const created = await api('/ingest', {

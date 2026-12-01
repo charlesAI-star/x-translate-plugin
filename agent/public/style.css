@@ -828,7 +828,8 @@ textarea:focus {
 
 /* Task brief */
 
-.assistant-tasks {
+.assistant-tasks,
+.assistant-ideas {
   margin: 4px 0 18px;
   padding: 14px 16px;
   border: 1px solid var(--line);
@@ -836,7 +837,8 @@ textarea:focus {
   background: var(--panel-2);
 }
 
-.assistant-tasks .assistant-section-head {
+.assistant-tasks .assistant-section-head,
+.assistant-ideas .assistant-section-head {
   margin: 0 0 4px;
 }
 
@@ -849,11 +851,13 @@ textarea:focus {
   margin: 0 0 10px;
 }
 
-.task-brief-group + .task-brief-group {
+.task-brief-group + .task-brief-group,
+.idea-followup-group + .idea-followup-group {
   margin-top: 10px;
 }
 
-.task-brief-group h4 {
+.task-brief-group h4,
+.idea-followup-group h4 {
   display: flex;
   align-items: center;
   gap: 8px;
