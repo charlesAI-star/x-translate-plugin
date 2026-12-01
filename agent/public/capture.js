@@ -528,11 +528,17 @@ async function uploadFiles(fileList) {
   }
 }
 
+function saveTargetLabel() {
+  if (!captureAgent || captureAgent.value === 'knowledge') return '知识库';
+  const option = captureAgent.selectedOptions?.[0];
+  return option ? option.textContent.trim() : '个人助理';
+}
+
 function updateBusy() {
   const busy = state.saving || state.uploading > 0;
   saveBtn.disabled = busy;
   saveBtn.classList.toggle('is-busy', state.saving);
-  saveBtn.textContent = state.saving ? '保存中…' : '保存到知识库';
+  saveBtn.textContent = state.saving ? '保存中…' : `保存到${saveTargetLabel()}`;
   uploadStatus.textContent = state.uploading ? `${state.uploading} 张图片上传中…` : '';
 }
 
@@ -723,6 +729,7 @@ richLink.addEventListener('click', toggleLink);
 document.execCommand('styleWithCSS', false, false);
 
 sourceUrlInput.addEventListener('input', clearError);
+captureAgent?.addEventListener('change', updateBusy);
 
 imageFile.addEventListener('change', () => {
   const files = [...imageFile.files];

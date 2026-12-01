@@ -217,7 +217,7 @@ const DEFAULT_AGENTS = [
     name: '想法教练',
     domain: 'idea',
     description: '梳理个人想法、假设和待验证的点子，提炼假设、问题与下一步。',
-    enabled: 0,
+    enabled: 1,
     scope: {
       accepts: ['想法', '灵感', '假设', '待验证的点子'],
       rejects: ['纯新闻', '健康指标']
@@ -228,7 +228,7 @@ const DEFAULT_AGENTS = [
       fields: ['refined_statement', 'assumptions', 'questions', 'next_steps', 'stage']
     },
     escalation: { conditions: ['out_of_scope', 'needs_user'] },
-    prompt_version: '',
+    prompt_version: 'idea.v1',
     sort_order: 1
   },
   {
@@ -289,8 +289,17 @@ export function getDb() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_entries_agent ON entries(agent_id, status)');
   seedCategories(config);
   seedAgents();
+  enableIdeaAgentOnce();
   setMetaIfMissing('schema_version', '1');
   return db;
+}
+
+// 想法教练 v1 只启用一次；之后即使 enabled 被改动也不会重复覆盖。
+function enableIdeaAgentOnce() {
+  if (getMeta('idea_agent_v1')) return;
+  const database = getDb();
+  database.prepare("UPDATE agents SET enabled = 1, prompt_version = 'idea.v1', updated_at = ? WHERE id = 'idea'").run(nowIso());
+  setMeta('idea_agent_v1', '1');
 }
 
 function ensureColumn(database, table, column, definition) {

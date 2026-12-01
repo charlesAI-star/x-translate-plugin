@@ -75,6 +75,18 @@ setMockHandler(({ task, prompt }) => {
       language: 'zh'
     };
   }
+  if (task === 'idea') {
+    return {
+      title: '想法梳理标题',
+      summary: '这是一条想法梳理摘要。',
+      refined_statement: '如果把知识库当作个人助理的底座，就需要让每个专家拥有独立的数据范围。',
+      assumptions: ['用户会持续记录想法'],
+      questions: ['哪些想法值得长期跟踪？'],
+      next_steps: ['先手动验证一周'],
+      stage: 'exploring',
+      tags: ['想法', '助理']
+    };
+  }
   if (task === 'analyze_batch') {
     const entries = extractEntries(prompt);
     return {
@@ -676,8 +688,13 @@ test('agent registry lists enabled and planned experts', async () => {
   assert.equal(knowledge.enabled, true);
   assert.ok(knowledge.scope.accepts.includes('文章'));
   assert.ok(knowledge.run_count >= 1);
+  const idea = result.data.agents.find((agent) => agent.id === 'idea');
+  assert.ok(idea);
+  assert.equal(idea.name, '想法教练');
+  assert.equal(idea.enabled, true);
+  assert.equal(idea.prompt_version, 'idea.v1');
   const planned = result.data.agents.filter((agent) => !agent.enabled).map((agent) => agent.id);
-  assert.ok(planned.includes('idea'));
+  assert.ok(!planned.includes('idea'));
   assert.ok(planned.includes('health'));
   assert.ok(planned.includes('task'));
 });
@@ -713,9 +730,10 @@ test('knowledge runs are traced and exposed on entry detail', async () => {
 });
 
 test('ingest rejects unknown or disabled experts', async () => {
+  assert.equal(store.getAgent('idea').enabled, true);
   const disabled = await api('/ingest', {
     method: 'POST',
-    body: { ...capture('x:tweet:agent-disabled-1', '想法内容', 'save'), agentId: 'idea' }
+    body: { ...capture('x:tweet:agent-disabled-1', '健康内容', 'save'), agentId: 'health' }
   });
   assert.equal(disabled.status, 400);
   assert.equal(disabled.data.error.code, 'agent_disabled');
@@ -811,6 +829,51 @@ test('inbox aggregates pending entries and proposals across experts', async () =
   store.archiveCategory(approved.data.category.key, { targetKey: 'ai', actor: 'user' });
   await purgeEntry('x:tweet:inbox-knowledge-1');
   await purgeEntry('x:tweet:inbox-idea-1');
+});
+
+test('idea coach analyzes idea entries and records a trace', async () => {
+  const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats.total;
+  const created = await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture('x:tweet:idea-1', '如果个人助理按专家拆分，每个专家应该有自己的数据范围。', 'full'),
+      agentId: 'idea'
+    }
+  });
+  assert.equal(created.status, 202);
+  assert.equal(created.data.agentId, 'idea');
+
+  const analyzed = await waitStatus('x:tweet:idea-1', ['ready']);
+  assert.equal(analyzed.agent_id, 'idea');
+  assert.equal(analyzed.title, '想法梳理标题');
+  assert.equal(analyzed.summary, '这是一条想法梳理摘要。');
+  assert.equal(analyzed.processing_mode, 'full');
+  assert.equal(analyzed.category_l1, 'inbox');
+  assert.equal(
+    analyzed.analysis.refined_statement,
+    '如果把知识库当作个人助理的底座，就需要让每个专家拥有独立的数据范围。'
+  );
+  assert.deepEqual(analyzed.analysis.assumptions, ['用户会持续记录想法']);
+  assert.deepEqual(analyzed.analysis.questions, ['哪些想法值得长期跟踪？']);
+  assert.deepEqual(analyzed.analysis.next_steps, ['先手动验证一周']);
+  assert.equal(analyzed.analysis.stage, 'exploring');
+  assert.ok(analyzed.tags.includes('想法'));
+
+  // 知识管家的统计不受想法条目影响。
+  const knowledgeAfter = (await api('/api/status?agent_id=knowledge')).data.stats.total;
+  assert.equal(knowledgeAfter, knowledgeBefore);
+  const ideaStats = (await api('/api/status?agent_id=idea')).data.stats;
+  assert.equal(ideaStats.total, 1);
+
+  const runs = await api('/api/runs?entry_id=' + encodeURIComponent('x:tweet:idea-1'));
+  const ideaRun = runs.data.items.find((run) => run.task === 'idea');
+  assert.ok(ideaRun);
+  assert.equal(ideaRun.agent_id, 'idea');
+  assert.equal(ideaRun.status, 'done');
+  assert.equal(ideaRun.prompt_version, 'idea.v1');
+  assert.equal(ideaRun.output.stage, 'exploring');
+
+  await purgeEntry('x:tweet:idea-1');
 });
 
 test('re-sending the same id upgrades a saved entry', async () => {

@@ -1,6 +1,6 @@
 # 专家 Agent 契约 v0（讨论稿）
 
-> 状态：v0 部分实现。`agents` / `agent_runs` 表、内置专家登记和知识管家的运行轨迹已经落地；路由、审批队列和 case 仍为讨论稿。
+> 状态：v0 部分实现。`agents` / `agent_runs` 表、内置专家登记、知识管家和想法教练的运行轨迹已经落地；自动路由、完整审批队列和 case 仍为讨论稿。
 
 当前实现：
 
@@ -9,7 +9,8 @@
 - `agent_runs`：记录 `entry_id / agent_id / task / status / input_summary / output / error / model / prompt_version / duration_ms`。
 - 接口：`GET /api/agents`、`GET /api/runs`、`GET /api/runs/:id`，条目详情附带最近 20 条 `agent_runs`。
 - 全局收件箱 v0：`GET /api/inbox` 汇总所有专家 `pending / processing` 的条目和 `pending` 提案；`GET /api/status` 同时返回全局收件箱计数，供侧栏徽标使用。审批仍复用 `POST /api/proposals/:id/approve|reject`，暂不包含「修改后批准」和 `needs_user` 运行结果。
-- 内置专家：`knowledge` 已启用；`idea`、`health`、`task` 先登记为未启用，接口和契约稳定后再实现。
+- 内置专家：`knowledge` 和 `idea` 已启用；`health`、`task` 先登记为未启用，接口和契约稳定后再实现。
+- 想法教练 v0：worker 用 `idea.v1` 提示词处理想法条目，输出 `refined_statement / assumptions / questions / next_steps / stage / tags`；标题、摘要和标签写入条目字段，其余存入 `analysis_json`。想法条目不写知识分类，每周分析和知识视图都不会处理它们。
 
 ## 1. 角色
 

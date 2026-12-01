@@ -3,16 +3,21 @@ import { getDb } from './db.js';
 import { llmJson } from './llm.js';
 import {
   CLASSIFY_PROMPT_VERSION,
+  IDEA_PROMPT_VERSION,
   PROMPT_VERSION,
   CLASSIFY_SCHEMA,
+  IDEA_SCHEMA,
+  IDEA_SYSTEM_PROMPT,
   SINGLE_SCHEMA,
   SYSTEM_PROMPT,
   classifyPrompt,
+  ideaPrompt,
   singlePrompt
 } from './prompts.js';
 import {
   applyEntryAnalysis,
   applyEntryClassification,
+  applyIdeaAnalysis,
   buildCategoryTree,
   createAgentRun,
   finishAgentRun,
@@ -85,19 +90,29 @@ function runInputSummary(entry) {
 async function analyzeEntry(id) {
   const entry = getEntry(id);
   if (!entry || entry.deleted_at || entry.status !== 'pending') return;
-  // 其他专家的条目由各自的 worker 处理，知识队列不碰。
-  if ((entry.agent_id || 'knowledge') !== 'knowledge') return;
+  const agentId = entry.agent_id || 'knowledge';
+  // 未实现的专家暂时不处理；知识管家和想法教练共用同一个串行队列。
+  if (!['knowledge', 'idea'].includes(agentId)) return;
 
   const mode = entry.processing_mode || 'full';
+  const isIdea = agentId === 'idea';
+  const task = isIdea && mode !== 'save' ? 'idea' : mode;
   const config = loadConfig();
   const startedAt = Date.now();
   const run = createAgentRun({
     entryId: id,
-    agentId: 'knowledge',
-    task: mode,
+    agentId,
+    task,
     inputSummary: runInputSummary(entry),
     model: mode === 'save' ? '' : config.llm.model,
-    promptVersion: mode === 'save' ? '' : mode === 'classify' ? CLASSIFY_PROMPT_VERSION : PROMPT_VERSION
+    promptVersion:
+      mode === 'save'
+        ? ''
+        : isIdea
+          ? IDEA_PROMPT_VERSION
+          : mode === 'classify'
+            ? CLASSIFY_PROMPT_VERSION
+            : PROMPT_VERSION
   });
   const finish = (status, extra = {}) =>
     finishAgentRun(run.id, { status, durationMs: Date.now() - startedAt, ...extra });
@@ -130,16 +145,18 @@ async function analyzeEntry(id) {
   try {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
-        const tree = buildCategoryTree();
         const capture = captureFromEntry(entry);
-        const prompt = mode === 'classify'
-          ? classifyPrompt({ capture, tree })
-          : singlePrompt({ capture, tree });
+        const tree = isIdea ? null : buildCategoryTree();
+        const prompt = isIdea
+          ? ideaPrompt({ capture })
+          : mode === 'classify'
+            ? classifyPrompt({ capture, tree })
+            : singlePrompt({ capture, tree });
         const result = await llmJson({
-          task: mode === 'classify' ? 'classify' : 'single',
+          task: isIdea ? 'idea' : mode === 'classify' ? 'classify' : 'single',
           prompt,
-          schema: mode === 'classify' ? CLASSIFY_SCHEMA : SINGLE_SCHEMA,
-          system: SYSTEM_PROMPT,
+          schema: isIdea ? IDEA_SCHEMA : mode === 'classify' ? CLASSIFY_SCHEMA : SINGLE_SCHEMA,
+          system: isIdea ? IDEA_SYSTEM_PROMPT : SYSTEM_PROMPT,
           timeoutMs: config.llm.timeoutMs,
           signal: controller.signal
         });
@@ -152,21 +169,29 @@ async function analyzeEntry(id) {
           finish('cancelled', { error: '条目已删除或状态已变化' });
           return;
         }
-        const applied = mode === 'classify'
-          ? applyEntryClassification(id, result)
-          : applyEntryAnalysis(id, result);
+        const applied = isIdea
+          ? applyIdeaAnalysis(id, result)
+          : mode === 'classify'
+            ? applyEntryClassification(id, result)
+            : applyEntryAnalysis(id, result);
         if (!applied) {
           finish('cancelled', { error: '条目已删除或状态已变化' });
           return;
         }
         finish('done', {
-          output: {
-            title: result.title || '',
-            category_l1: result.category_l1 || '',
-            category_l2: result.category_l2 || '',
-            tags: Array.isArray(result.tags) ? result.tags.slice(0, 8) : [],
-            confidence: result.confidence ?? null
-          }
+          output: isIdea
+            ? {
+                title: result.title || '',
+                stage: result.stage || '',
+                tags: Array.isArray(result.tags) ? result.tags.slice(0, 8) : []
+              }
+            : {
+                title: result.title || '',
+                category_l1: result.category_l1 || '',
+                category_l2: result.category_l2 || '',
+                tags: Array.isArray(result.tags) ? result.tags.slice(0, 8) : [],
+                confidence: result.confidence ?? null
+              }
         });
         try {
           syncEntryMarkdown(id);
@@ -222,7 +247,9 @@ export function startWorker() {
   markInterruptedAgentRuns();
   resetStaleProcessing();
   const rows = getDb()
-    .prepare("SELECT id FROM entries WHERE status = 'pending' AND deleted_at IS NULL AND agent_id = 'knowledge'")
+    .prepare(
+      "SELECT id FROM entries WHERE status = 'pending' AND deleted_at IS NULL AND agent_id IN ('knowledge', 'idea')"
+    )
     .all();
   for (const row of rows) enqueue(row.id);
   if (rows.length) console.log(`[worker] 恢复 ${rows.length} 条待处理内容`);
