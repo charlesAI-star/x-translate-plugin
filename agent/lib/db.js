@@ -195,6 +195,16 @@ CREATE TABLE IF NOT EXISTS case_entries (
   PRIMARY KEY (case_id, entry_id)
 );
 
+CREATE TABLE IF NOT EXISTS case_artifacts (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'brief',
+  content_json TEXT NOT NULL,
+  prompt_version TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_entries_status ON entries(status);
 CREATE INDEX IF NOT EXISTS idx_entries_category ON entries(category_l1, category_l2);
 CREATE INDEX IF NOT EXISTS idx_entries_deleted ON entries(deleted_at);
@@ -209,6 +219,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_runs_entry ON agent_runs(entry_id, started_
 CREATE INDEX IF NOT EXISTS idx_agent_runs_agent ON agent_runs(agent_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_status ON agent_runs(status);
 CREATE INDEX IF NOT EXISTS idx_case_entries_entry ON case_entries(entry_id);
+CREATE INDEX IF NOT EXISTS idx_case_artifacts_case ON case_artifacts(case_id, created_at DESC);
 `;
 
 const DEFAULT_AGENTS = [

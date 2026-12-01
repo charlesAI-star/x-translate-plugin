@@ -484,7 +484,11 @@ export function getCase(id) {
         ORDER BY ce.added_at DESC`
     )
     .all(String(id));
-  return { ...caseRow(row), entries: rows.map((entry) => rowToEntry(entry)) };
+  return {
+    ...caseRow(row),
+    entries: rows.map((entry) => rowToEntry(entry)),
+    artifact: getLatestCaseArtifact(id)
+  };
 }
 
 export function createCase({ title, question = '' }) {
@@ -564,6 +568,49 @@ export function listEntryCases(entryId) {
         ORDER BY ca.updated_at DESC`
     )
     .all(String(entryId));
+}
+
+function caseArtifactRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    case_id: row.case_id,
+    kind: row.kind,
+    content: parseJson(row.content_json, {}),
+    prompt_version: row.prompt_version || '',
+    model: row.model || '',
+    created_at: row.created_at
+  };
+}
+
+export function getCaseArtifact(id) {
+  const row = getDb().prepare('SELECT * FROM case_artifacts WHERE id = ?').get(String(id));
+  return caseArtifactRow(row);
+}
+
+export function getLatestCaseArtifact(caseId) {
+  const row = getDb()
+    .prepare('SELECT * FROM case_artifacts WHERE case_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+    .get(String(caseId));
+  return caseArtifactRow(row);
+}
+
+export function createCaseArtifact({ caseId, kind = 'brief', content, promptVersion = '', model = '' }) {
+  const db = getDb();
+  if (!db.prepare('SELECT id FROM cases WHERE id = ?').get(String(caseId))) return null;
+  const id = randomKey('artifact');
+  db.prepare(
+    'INSERT INTO case_artifacts (id, case_id, kind, content_json, prompt_version, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    id,
+    String(caseId),
+    String(kind),
+    JSON.stringify(content || {}),
+    String(promptVersion),
+    String(model),
+    nowIso()
+  );
+  return getCaseArtifact(id);
 }
 
 function parseAgent(row) {

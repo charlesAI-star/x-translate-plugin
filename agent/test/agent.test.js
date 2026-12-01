@@ -149,6 +149,15 @@ const defaultMockHandler = ({ task, prompt }) => {
   if (task === 'report') {
     return { report_md: '# 测试周报\n\n本周一切正常。' };
   }
+  if (task === 'case_artifact') {
+    return {
+      summary: '案例纪要摘要。',
+      consensus: ['共识一'],
+      differences: ['分歧一'],
+      next_steps: ['下一步一'],
+      open_questions: ['问题一']
+    };
+  }
   throw new Error(`unexpected task ${task}`);
 };
 
@@ -1302,6 +1311,112 @@ test('cases group entries across experts and survive detach/purge', async () => 
   assert.equal((await api(`/api/cases/${caseId}`)).status, 404);
 
   await purgeEntry('x:tweet:case-idea-1');
+});
+
+test('case artifacts summarize non-health entries and keep health content local', async () => {
+  const knowledgeId = 'x:tweet:case-artifact-knowledge-1';
+  const healthId = 'x:tweet:case-artifact-health-1';
+  const prompts = [];
+  setMockHandler(({ task, prompt }) => {
+    if (task !== 'case_artifact') return defaultMockHandler({ task, prompt });
+    prompts.push(prompt);
+    return {
+      summary: '案例纪要摘要。',
+      consensus: ['共识一'],
+      differences: ['分歧一'],
+      next_steps: ['下一步一'],
+      open_questions: ['问题一']
+    };
+  });
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: capture(knowledgeId, '案例纪要需要综合的知识内容。', 'full')
+    });
+    await waitStatus(knowledgeId, ['ready']);
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(healthId, '昨晚睡眠 7.5 小时，体重 72.3 kg。', 'full'),
+        agentId: 'health'
+      }
+    });
+    await waitStatus(healthId, ['ready']);
+
+    const created = await api('/api/cases', {
+      method: 'POST',
+      body: { title: '案例纪要验证', question: '知识如何配合健康？' }
+    });
+    const caseId = created.data.case.id;
+    await api(`/api/cases/${caseId}/entries`, {
+      method: 'POST',
+      body: { entry_id: knowledgeId }
+    });
+    await api(`/api/cases/${caseId}/entries`, {
+      method: 'POST',
+      body: { entry_id: healthId }
+    });
+
+    const emptyCase = await api('/api/cases', {
+      method: 'POST',
+      body: { title: '空案例' }
+    });
+    const emptyId = emptyCase.data.case.id;
+    const emptyRes = await api(`/api/cases/${emptyId}/artifact`, { method: 'POST', body: {} });
+    assert.equal(emptyRes.status, 400);
+    assert.equal(emptyRes.data.error.code, 'empty_case');
+
+    const generated = await api(`/api/cases/${caseId}/artifact`, { method: 'POST', body: {} });
+    assert.equal(generated.status, 201);
+    assert.equal(generated.data.artifact.prompt_version, 'case.v1');
+    assert.equal(generated.data.artifact.model, 'mock');
+    assert.equal(generated.data.artifact.content.summary, '案例纪要摘要。');
+    assert.equal(generated.data.case.artifact.id, generated.data.artifact.id);
+
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /完整分析标题/);
+    assert.match(prompts[0], /"health_entry_count": 1/);
+    assert.ok(!prompts[0].includes('72.3'));
+    assert.ok(!prompts[0].includes('体重'));
+    assert.ok(!prompts[0].includes('睡眠'));
+
+    const brief = await api(`/api/cases/${caseId}/brief`);
+    assert.match(brief.data.markdown, /## 专家纪要/);
+    assert.match(brief.data.markdown, /案例纪要摘要。/);
+    assert.match(brief.data.markdown, /\*\*共识\*\*\n- 共识一/);
+
+    const regenerated = await api(`/api/cases/${caseId}/artifact`, { method: 'POST', body: {} });
+    assert.equal(regenerated.status, 201);
+    assert.notEqual(regenerated.data.artifact.id, generated.data.artifact.id);
+    assert.equal(regenerated.data.case.artifact.id, regenerated.data.artifact.id);
+
+    const healthOnly = await api('/api/cases', {
+      method: 'POST',
+      body: { title: '只有健康' }
+    });
+    const healthOnlyId = healthOnly.data.case.id;
+    await api(`/api/cases/${healthOnlyId}/entries`, {
+      method: 'POST',
+      body: { entry_id: healthId }
+    });
+    const healthOnlyRes = await api(`/api/cases/${healthOnlyId}/artifact`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(healthOnlyRes.status, 400);
+    assert.equal(healthOnlyRes.data.error.code, 'no_model_entries');
+
+    const missing = await api('/api/cases/case_missing/artifact', { method: 'POST', body: {} });
+    assert.equal(missing.status, 404);
+
+    await api(`/api/cases/${healthOnlyId}`, { method: 'DELETE' });
+    await api(`/api/cases/${emptyId}`, { method: 'DELETE' });
+    await api(`/api/cases/${caseId}`, { method: 'DELETE' });
+  } finally {
+    setMockHandler(defaultMockHandler);
+    await purgeEntry(knowledgeId);
+    await purgeEntry(healthId);
+  }
 });
 
 test('assistant overview aggregates inbox, cases and recent runs', async () => {
