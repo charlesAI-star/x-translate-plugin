@@ -85,6 +85,8 @@ function runInputSummary(entry) {
 async function analyzeEntry(id) {
   const entry = getEntry(id);
   if (!entry || entry.deleted_at || entry.status !== 'pending') return;
+  // 其他专家的条目由各自的 worker 处理，知识队列不碰。
+  if ((entry.agent_id || 'knowledge') !== 'knowledge') return;
 
   const mode = entry.processing_mode || 'full';
   const config = loadConfig();
@@ -219,7 +221,9 @@ async function pump() {
 export function startWorker() {
   markInterruptedAgentRuns();
   resetStaleProcessing();
-  const rows = getDb().prepare("SELECT id FROM entries WHERE status = 'pending' AND deleted_at IS NULL").all();
+  const rows = getDb()
+    .prepare("SELECT id FROM entries WHERE status = 'pending' AND deleted_at IS NULL AND agent_id = 'knowledge'")
+    .all();
   for (const row of rows) enqueue(row.id);
   if (rows.length) console.log(`[worker] 恢复 ${rows.length} 条待处理内容`);
   pump();

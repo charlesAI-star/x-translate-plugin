@@ -201,20 +201,20 @@ node agent/cli.js status --endpoint http://127.0.0.1:8787 --token your-token
 | --- | --- | --- |
 | `GET` | `/capture` | 手动收藏页（公开静态页，登录后调用 API） |
 | `GET` | `/health` | 健康检查，公开 |
-| `POST` | `/ingest` | 接收 `xtr.capture/1`，需要 Token 或密码会话 |
+| `POST` | `/ingest` | 接收 `xtr.capture/1`，需要 Token 或密码会话；可选 `agentId` 指定专家（默认 `knowledge`，仅接受已启用专家） |
 | `POST` | `/api/uploads` | 上传图片（PNG/JPEG/WebP/GIF，最大 10 MB），需要 Token 或密码会话 |
 | `GET` | `/uploads/:file` | 读取本机上传的图片；本机直连免登录，远程需要密码会话 |
 | `POST` | `/api/auth/login` | 密码登录，设置会话 Cookie |
 | `GET` | `/api/auth/session` | 当前登录状态 |
-| `GET` | `/api/bootstrap` | 首屏合并请求；未登录只返回登录状态，登录后含 `status/categories/agents`，`?entries=1` 时附带列表 |
+| `GET` | `/api/bootstrap` | 首屏合并请求；未登录只返回登录状态，登录后含 `status/categories/agents`，`?entries=1` 时附带列表；支持 `agent_id` 过滤 |
 | `POST` | `/api/auth/logout` | 注销当前密码会话 |
 | `GET` | `/api/agents` | 专家注册表，含启用状态、范围、运行次数和最近运行 |
 | `GET` | `/api/runs` | 运行轨迹，支持 `entry_id/agent_id/limit/offset` |
 | `GET` | `/api/runs/:id` | 单次运行详情 |
 | `GET` | `/api/settings` | 读取是否已设置密码 |
 | `POST` | `/api/settings/password` | 设置/清除密码，仅 Token 或本机直连可调用 |
-| `GET` | `/api/status` | 统计、队列、LLM、当前周任务 |
-| `GET` | `/api/entries` | 列表，支持 `q/category/status/deleted/date/sort/limit/offset`；`status` 可用逗号分隔 |
+| `GET` | `/api/status` | 统计、队列、LLM、当前周任务；支持 `agent_id` 过滤 |
+| `GET` | `/api/entries` | 列表，支持 `q/category/status/deleted/date/sort/limit/offset/agent_id`；`status` 可用逗号分隔 |
 | `GET/PATCH/DELETE` | `/api/entries/:id` | 详情；PATCH 支持移动分类、删除、恢复；DELETE 彻底删除回收站条目（`?force=1` 可直接删除正式条目） |
 | `GET` | `/api/activity` | 每日活动统计，支持 `year=2026` 或 `days=365` |
 | `POST` | `/api/entries/:id/process` | `{ "mode": "classify" \| "full" }` |

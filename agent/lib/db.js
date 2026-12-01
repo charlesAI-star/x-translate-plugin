@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS captures (
 
 CREATE TABLE IF NOT EXISTS entries (
   id TEXT PRIMARY KEY REFERENCES captures(id),
+  agent_id TEXT NOT NULL DEFAULT 'knowledge',
   title TEXT,
   summary TEXT,
   category_l1 TEXT NOT NULL DEFAULT 'inbox',
@@ -281,9 +282,11 @@ export function getDb() {
   db.exec(`PRAGMA busy_timeout = 5000;`);
   db.exec(SCHEMA_SQL);
   ensureColumn(db, 'entries', 'processing_mode', "TEXT NOT NULL DEFAULT 'full'");
+  ensureColumn(db, 'entries', 'agent_id', "TEXT NOT NULL DEFAULT 'knowledge'");
   ensureColumn(db, 'categories', 'fixed', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'captures', 'thread_json', 'TEXT');
   ensureColumn(db, 'captures', 'text_format', "TEXT NOT NULL DEFAULT 'plain'");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_entries_agent ON entries(agent_id, status)');
   seedCategories(config);
   seedAgents();
   setMetaIfMissing('schema_version', '1');

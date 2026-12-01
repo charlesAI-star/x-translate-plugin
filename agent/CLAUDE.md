@@ -18,8 +18,8 @@ Config lives in local `agent/config.json` (gitignored; template: `agent/config.e
 - `lib/auth.js` — scrypt password hashing, SQLite-backed sessions, HttpOnly cookie, token/session checks.
 - `lib/ingest.js` — validate → persist raw JSON → SQLite transaction → enqueue. Must stay fast. Upload IDs are collected from `media[]` and from `/uploads/...` URLs inside Markdown text.
 - `lib/capture-schema.js` — untrusted input validation and URL allow-list. Manual notes may set `content.format: 'markdown'`; X captures are always plain text.
-- `lib/store.js` — all SQL. Entries, categories, notes, events, proposals, weekly runs, summaries, the agent registry and agent run traces.
-- `lib/worker.js` — serial queue; dispatches `save` / `classify` / `full` and records one `agent_runs` row per task, including cancellation and failure.
+- `lib/store.js` — all SQL. Entries, categories, notes, events, proposals, weekly runs, summaries, the agent registry and agent run traces. Entries carry `agent_id` (default `knowledge`); entry lists, status stats and bootstrap can be scoped with `agent_id`.
+- `lib/worker.js` — serial queue; processes only `knowledge` entries and dispatches `save` / `classify` / `full`, recording one `agent_runs` row per task, including cancellation and failure.
 - `lib/weekly.js` — scan → govern → analyze → summarize → report; resumable via `state_json`.
 - `lib/prompts.js` — JSON schemas and prompts. Outputs are validated by `lib/json-schema.js`.
 - `lib/markdown.js` — Markdown export and safe server-side HTML rendering.
@@ -29,7 +29,7 @@ Config lives in local `agent/config.json` (gitignored; template: `agent/config.e
 
 - Raw capture is written before any analysis; ingest returns 202 and never waits for the model.
 - `save` never calls the LLM. `classify` produces title/category/tags only. `full` adds summary/key points.
-- Built-in experts are seeded into `agents` with `INSERT OR IGNORE`: `knowledge` is enabled; `idea`, `health`, and `task` are registered but disabled until implemented. Every queued task creates an `agent_runs` row (`running` → `done` / `failed` / `cancelled`) with task, duration, model, prompt version and a small output snapshot. Runs cascade-delete with their entry; startup marks leftover `running` runs as failed.
+- Built-in experts are seeded into `agents` with `INSERT OR IGNORE`: `knowledge` is enabled; `idea`, `health`, and `task` are registered but disabled until implemented. Every entry has `agent_id` defaulting to `knowledge`; ingest accepts an optional `agentId` only for a registered, enabled expert. The worker and weekly analysis only process `knowledge` entries. Every queued task creates an `agent_runs` row (`running` → `done` / `failed` / `cancelled`) with task, duration, model, prompt version and a small output snapshot. Runs cascade-delete with their entry; startup marks leftover `running` runs as failed.
 - Duplicate `id` is idempotent; a more complete mode may upgrade an existing entry.
 - Fixed first-level categories require user approval for agent changes (proposals only); non-fixed first-level categories and all second-level categories may be created/renamed/archived by the weekly agent. `inbox` is always fixed and cannot be archived.
 - Moving, deleting, restoring, and notes are user actions. Deleting a processing entry aborts its running Claude CLI child and resets it to `pending`; restoring a pending entry re-enqueues it. Purge permanently deletes DB rows plus the raw capture JSON and Markdown, and requires the entry to be in the recycle bin unless `force=1`. The weekly analysis may overwrite a manual category but must record `manual_override` and surface it in the report.

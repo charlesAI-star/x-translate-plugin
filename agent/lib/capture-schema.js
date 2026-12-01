@@ -202,6 +202,7 @@ export function validateCapture(raw) {
     id,
     capturedAt,
     processingMode: PROCESSING_MODES.has(raw.processingMode) ? raw.processingMode : null,
+    agentId: cut(raw.agentId ?? raw.agent_id, 50).trim() || null,
     source: {
       platform: isManual ? 'manual' : 'x',
       type: source.type,

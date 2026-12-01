@@ -8,8 +8,11 @@
 - 传输：HTTP/HTTPS + JSON（UTF-8）
 - 认证：可选 `Authorization: Bearer <token>`
 - 处理模式：可选 `processingMode`（本规范 0.4 起）
+- 专家归属：可选 `agentId`（默认 `knowledge`）
 
 > 兼容性：`processingMode` 是可选扩展字段。旧接收端可以忽略它，按自己的默认策略处理；新接收端应在缺失时使用本地默认值。
+
+> 兼容性：`agentId` 是可选扩展字段。旧接收端可以忽略它，按默认专家处理；新接收端在缺失时使用 `knowledge`，并只接受已启用专家。
 
 ---
 
@@ -72,6 +75,7 @@
   "media": [],
   "thread": null,
   "processingMode": "full",
+  "agentId": "knowledge",
   "client": {
     "name": "x-translate-plugin",
     "version": "0.4.0"
@@ -101,6 +105,7 @@
 | `media` | array | 是 | 图片、视频封面等媒体；可能为空数组 |
 | `thread` | object/null | 否 | 同一作者的整串推文；只发送 2 条及以上，否则为 `null` |
 | `processingMode` | string | 否 | 本次超级复制的处理方式：`save` / `classify` / `full`；缺失时由接收端决定 |
+| `agentId` | string | 否 | 目标专家，例如 `knowledge`；缺失时接收端使用默认专家 |
 | `client.name` | string | 是 | 固定 `x-translate-plugin` |
 | `client.version` | string | 是 | 扩展版本 |
 
@@ -248,6 +253,15 @@
 3. 定时全量整理可以重新分析 `save` / `classify` 的内容；接收端应在周报或状态中说明哪些内容尚未分析。
 4. `processingMode` 只影响本次处理深度，不改变 `id`、原文和分类体系。
 
+### 2.5 `agentId` 专家归属
+
+`agentId` 让扩展把内容交给指定的专家处理，例如知识管家 `knowledge`。它是可选字段：
+
+1. 缺失时使用接收端的默认专家（当前为 `knowledge`）。
+2. 接收端只接受已登记且已启用的专家；未知或未启用的专家应返回 `400`，不要静默改派。
+3. 同一 `id` 再次投递时不会改变已存内容的专家归属；需要改派时由用户在接收端操作。
+4. `agentId` 只决定由谁处理，不改变 `id`、原文和通用信封结构。
+
 ---
 
 ## 3. 响应
@@ -276,6 +290,7 @@
 | `tags` | string[] | 否 | 标签；没有时省略 |
 | `message` | string | 否 | 展示给用户的简短消息 |
 | `processingMode` | string | 否 | 接收端实际采用的模式，便于扩展确认 |
+| `agentId` | string | 否 | 接收端实际采用的专家，便于扩展确认 |
 
 扩展会把 `category` / `message` 拼到 toast 里；没有也能正常工作。
 
