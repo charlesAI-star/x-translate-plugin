@@ -34,6 +34,8 @@ const logoutBtn = $('logout-btn');
 const captureForm = $('capture-form');
 const captureText = $('capture-text');
 const captureAgent = $('capture-agent');
+const captureCase = $('capture-case');
+const captureCaseField = $('capture-case-field');
 const captureMode = $('capture-mode');
 const sourceUrlInput = $('source-url');
 const imageFile = $('image-file');
@@ -151,6 +153,20 @@ function showEditor(method) {
   authBadge.classList.remove('hidden');
   logoutBtn.classList.toggle('hidden', state.method === 'local');
   if (!state.saving) captureText.focus({ preventScroll: true });
+  loadCaseOptions().catch(() => {});
+}
+
+async function loadCaseOptions() {
+  if (!captureCase || !captureCaseField) return;
+  const requested = new URLSearchParams(window.location.search).get('case') || '';
+  const previous = captureCase.value;
+  const data = await api('/api/cases?status=open');
+  const cases = Array.isArray(data.cases) ? data.cases : [];
+  while (captureCase.options.length > 1) captureCase.remove(1);
+  for (const item of cases) captureCase.append(new Option(item.title, item.id));
+  const target = [requested, previous].find((value) => value && cases.some((item) => item.id === value));
+  captureCase.value = target || '';
+  captureCaseField.classList.toggle('hidden', cases.length === 0);
 }
 
 function showLoginError(message) {
@@ -593,7 +609,21 @@ async function handleSave(event) {
   updateBusy();
   try {
     const data = await api('/ingest', { method: 'POST', json: buildCapture() });
-    showResult(data.message || '内容已经发送到本机 agent。');
+    let message = data.message || '内容已经发送到本机 agent。';
+    const caseId = captureCase?.value || '';
+    if (caseId && data.id) {
+      const label = captureCase.selectedOptions?.[0]?.textContent || '案例';
+      try {
+        await api(`/api/cases/${encodeURIComponent(caseId)}/entries`, {
+          method: 'POST',
+          json: { entry_id: data.id }
+        });
+        message = `已保存，并加入案例「${label}」。`;
+      } catch (err) {
+        message = `内容已保存，但加入案例失败：${err.message}`;
+      }
+    }
+    showResult(message);
   } catch (err) {
     if (!(err instanceof ApiError && err.status === 401)) showError(err.message);
   } finally {

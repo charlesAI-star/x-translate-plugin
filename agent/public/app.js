@@ -2232,6 +2232,11 @@
               renderCasesView();
             }
           }),
+          el('a', {
+            class: 'btn btn-sm',
+            href: `/capture?case=${encodeURIComponent(item.id)}`,
+            text: '记录新内容'
+          }),
           el('button', {
             class: 'btn btn-sm btn-primary',
             type: 'button',

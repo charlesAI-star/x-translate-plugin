@@ -435,6 +435,26 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+.capture-case {
+  margin-top: 10px;
+  width: 260px;
+  max-width: 100%;
+}
+
+.capture-case select {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel-2);
+  padding: 8px 10px;
+  outline: 0;
+}
+
+.capture-case select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .capture-agent-hint {
   margin: 8px 0 0;
 }
