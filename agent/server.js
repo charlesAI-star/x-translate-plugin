@@ -693,6 +693,43 @@ async function handleCaseEntry(req, res, caseId, entryId, method) {
   sendOk(res, { case: store.getCase(caseId) });
 }
 
+// 案例笔记只在本机保存和展示，不发送给任何模型提示词。
+async function handleCaseNotes(req, res, caseId, noteId, method) {
+  if (!noteId) {
+    if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+    const body = await readJson(req);
+    let note;
+    try {
+      note = store.addCaseNote(caseId, body.body, 'user');
+    } catch (err) {
+      throw new HttpError(400, err.code || 'bad_note', err.message);
+    }
+    if (!note) throw new HttpError(404, 'not_found', '案例不存在');
+    sendOk(res, { note }, 201);
+    return;
+  }
+  if (method === 'PATCH') {
+    const body = await readJson(req);
+    let note;
+    try {
+      note = store.updateCaseNote(caseId, noteId, body.body, 'user');
+    } catch (err) {
+      throw new HttpError(400, err.code || 'bad_note', err.message);
+    }
+    if (!note) throw new HttpError(404, 'not_found', '案例笔记不存在');
+    sendOk(res, { note });
+    return;
+  }
+  if (method === 'DELETE') {
+    if (!store.deleteCaseNote(caseId, noteId, 'user')) {
+      throw new HttpError(404, 'not_found', '案例笔记不存在');
+    }
+    sendOk(res, { deleted: true });
+    return;
+  }
+  throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+}
+
 async function handleCaseBrief(req, res, id) {
   const item = store.getCase(id);
   if (!item) throw new HttpError(404, 'not_found', '案例不存在');
@@ -1337,6 +1374,10 @@ async function route(req, res) {
   match = pathname.match(/^\/api\/cases\/([^/]+)\/entries\/([^/]+)$/);
   if (match) {
     return handleCaseEntry(req, res, entryIdFromPath(match[1]), entryIdFromPath(match[2]), method);
+  }
+  match = pathname.match(/^\/api\/cases\/([^/]+)\/notes(?:\/(\d+))?$/);
+  if (match) {
+    return handleCaseNotes(req, res, entryIdFromPath(match[1]), match[2], method);
   }
   match = pathname.match(/^\/api\/cases\/([^/]+)$/);
   if (match) return handleCase(req, res, entryIdFromPath(match[1]), method);

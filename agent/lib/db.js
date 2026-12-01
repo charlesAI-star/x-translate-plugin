@@ -195,6 +195,14 @@ CREATE TABLE IF NOT EXISTS case_entries (
   PRIMARY KEY (case_id, entry_id)
 );
 
+CREATE TABLE IF NOT EXISTS case_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS case_artifacts (
   id TEXT PRIMARY KEY,
   case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
@@ -220,6 +228,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_runs_agent ON agent_runs(agent_id, started_
 CREATE INDEX IF NOT EXISTS idx_agent_runs_status ON agent_runs(status);
 CREATE INDEX IF NOT EXISTS idx_case_entries_entry ON case_entries(entry_id);
 CREATE INDEX IF NOT EXISTS idx_case_artifacts_case ON case_artifacts(case_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_case_notes_case ON case_notes(case_id, created_at);
 `;
 
 const DEFAULT_AGENTS = [

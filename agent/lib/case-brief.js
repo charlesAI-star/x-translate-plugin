@@ -36,7 +36,7 @@ const ARTIFACT_SECTIONS = [
   ['open_questions', '开放问题']
 ];
 
-// 案例简报 v0：只读拼装案例标题、问题、结论、专家纪要和按专家分组的条目，不调用模型、不写数据库。
+// 案例简报 v0：只读拼装案例标题、问题、结论、案例笔记、专家纪要和按专家分组的条目，不调用模型、不写数据库。
 export function buildCaseBrief(item, { agentNames = {}, artifact = null } = {}) {
   if (!item) return null;
   const entries = Array.isArray(item.entries) ? item.entries : [];
@@ -56,6 +56,12 @@ export function buildCaseBrief(item, { agentNames = {}, artifact = null } = {}) 
   lines.push(`- 条目：${entries.length} 条`);
   if (item.question) lines.push(`- 问题：${clean(item.question)}`);
   lines.push('', '## 结论', '', clean(item.conclusion) || '（尚未填写）');
+  const notes = (Array.isArray(item.notes) ? item.notes : [])
+    .map((note) => truncate(clean(note.body), 500))
+    .filter(Boolean);
+  if (notes.length) {
+    lines.push('', '## 案例笔记', '', ...notes.map((value) => `- ${value}`));
+  }
   const artifactContent = artifact?.content;
   if (artifactContent?.summary) {
     lines.push('', '## 专家纪要', '', clean(artifactContent.summary));

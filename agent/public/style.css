@@ -1052,6 +1052,7 @@ textarea:focus {
 }
 
 .case-conclusion,
+.case-notes,
 .case-artifact {
   margin: 18px 0 4px;
   padding: 14px 16px;
@@ -1061,14 +1062,20 @@ textarea:focus {
 }
 
 .case-conclusion .assistant-section-head,
+.case-notes .assistant-section-head,
 .case-artifact .assistant-section-head {
   margin: 0 0 8px;
 }
 
 .case-conclusion .assistant-section-head h3,
+.case-notes .assistant-section-head h3,
 .case-artifact .assistant-section-head h3 {
   margin: 0;
   font-size: 15px;
+}
+
+.case-note-body {
+  white-space: pre-wrap;
 }
 
 .case-artifact-list {

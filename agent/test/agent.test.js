@@ -2020,6 +2020,124 @@ test('case artifacts summarize non-health entries and keep health content local'
   }
 });
 
+test('case notes stay local, appear in the brief and never reach the model', async () => {
+  const entryId = 'x:tweet:case-note-entry-1';
+  const noteText = '背景：这个案例要先验证需求，不发送给模型。';
+  let caseId = '';
+  let otherId = '';
+  const prompts = [];
+  setMockHandler(({ task, prompt }) => {
+    if (task !== 'case_artifact') return defaultMockHandler({ task, prompt });
+    prompts.push(prompt);
+    return {
+      summary: '案例笔记验证纪要。',
+      consensus: [],
+      differences: [],
+      next_steps: [],
+      open_questions: []
+    };
+  });
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: capture(entryId, '用于案例笔记测试的知识内容。', 'full')
+    });
+    await waitStatus(entryId, ['ready']);
+
+    const created = await api('/api/cases', {
+      method: 'POST',
+      body: { title: '案例笔记验证' }
+    });
+    caseId = created.data.case.id;
+    await api(`/api/cases/${caseId}/entries`, {
+      method: 'POST',
+      body: { entry_id: entryId }
+    });
+
+    const added = await api(`/api/cases/${caseId}/notes`, {
+      method: 'POST',
+      body: { body: `  ${noteText}  ` }
+    });
+    assert.equal(added.status, 201);
+    assert.equal(added.data.note.body, noteText);
+    const noteId = added.data.note.id;
+
+    const detail = await api(`/api/cases/${caseId}`);
+    assert.equal(detail.data.case.notes.length, 1);
+    assert.equal(detail.data.case.notes[0].body, noteText);
+
+    const brief = await api(`/api/cases/${caseId}/brief`);
+    assert.match(brief.data.markdown, /## 案例笔记/);
+    assert.ok(brief.data.markdown.includes(noteText));
+
+    const emptyNote = await api(`/api/cases/${caseId}/notes`, {
+      method: 'POST',
+      body: { body: '   ' }
+    });
+    assert.equal(emptyNote.status, 400);
+    assert.equal(emptyNote.data.error.code, 'empty_note');
+
+    const edited = await api(`/api/cases/${caseId}/notes/${noteId}`, {
+      method: 'PATCH',
+      body: { body: '更新后的案例笔记。' }
+    });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.data.note.body, '更新后的案例笔记。');
+
+    const emptyEdit = await api(`/api/cases/${caseId}/notes/${noteId}`, {
+      method: 'PATCH',
+      body: { body: '' }
+    });
+    assert.equal(emptyEdit.status, 400);
+    assert.equal(emptyEdit.data.error.code, 'empty_note');
+
+    const other = await api('/api/cases', { method: 'POST', body: { title: '另一个案例' } });
+    otherId = other.data.case.id;
+    const crossCase = await api(`/api/cases/${otherId}/notes/${noteId}`, {
+      method: 'PATCH',
+      body: { body: '越权修改' }
+    });
+    assert.equal(crossCase.status, 404);
+
+    // 案例笔记只在简报里出现，不进入模型提示词；条目内容照常进入。
+    const generated = await api(`/api/cases/${caseId}/artifact`, { method: 'POST', body: {} });
+    assert.equal(generated.status, 201);
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /x:tweet:case-note-entry-1/);
+    assert.ok(!prompts[0].includes(noteText));
+    assert.ok(!prompts[0].includes('更新后的案例笔记。'));
+
+    const removed = await api(`/api/cases/${caseId}/notes/${noteId}`, { method: 'DELETE' });
+    assert.equal(removed.status, 200);
+    assert.equal((await api(`/api/cases/${caseId}`)).data.case.notes.length, 0);
+    const missingNote = await api(`/api/cases/${caseId}/notes/${noteId}`, { method: 'DELETE' });
+    assert.equal(missingNote.status, 404);
+
+    // 删除案例会级联删除案例笔记。
+    const cascade = await api(`/api/cases/${otherId}/notes`, {
+      method: 'POST',
+      body: { body: '随案例一起删除。' }
+    });
+    assert.equal(cascade.status, 201);
+    await api(`/api/cases/${otherId}`, { method: 'DELETE' });
+    const left = getDb()
+      .prepare('SELECT COUNT(*) AS c FROM case_notes WHERE case_id = ?')
+      .get(otherId);
+    assert.equal(left.c, 0);
+
+    const missing = await api('/api/cases/case_missing/notes', {
+      method: 'POST',
+      body: { body: '不存在' }
+    });
+    assert.equal(missing.status, 404);
+  } finally {
+    setMockHandler(defaultMockHandler);
+    if (caseId) await api(`/api/cases/${caseId}`, { method: 'DELETE' });
+    if (otherId) await api(`/api/cases/${otherId}`, { method: 'DELETE' });
+    await purgeEntry(entryId);
+  }
+});
+
 test('assistant overview aggregates inbox, cases and recent runs', async () => {
   const created = await api('/ingest', {
     method: 'POST',
