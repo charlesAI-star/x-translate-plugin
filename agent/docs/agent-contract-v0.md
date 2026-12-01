@@ -8,6 +8,7 @@
 - `agents`：登记 `id / name / domain / enabled / scope / input_schema / output_schema / escalation / prompt_version`。
 - `agent_runs`：记录 `entry_id / agent_id / task / status / input_summary / output / error / model / prompt_version / duration_ms`。
 - 接口：`GET /api/agents`、`GET /api/runs`、`GET /api/runs/:id`，条目详情附带最近 20 条 `agent_runs`。
+- 全局收件箱 v0：`GET /api/inbox` 汇总所有专家 `pending / processing` 的条目和 `pending` 提案；`GET /api/status` 同时返回全局收件箱计数，供侧栏徽标使用。审批仍复用 `POST /api/proposals/:id/approve|reject`，暂不包含「修改后批准」和 `needs_user` 运行结果。
 - 内置专家：`knowledge` 已启用；`idea`、`health`、`task` 先登记为未启用，接口和契约稳定后再实现。
 
 ## 1. 角色

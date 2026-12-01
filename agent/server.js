@@ -578,6 +578,7 @@ function statusPayload(agentId = '') {
     service: config.serviceName || 'x-knowledge-agent',
     version: VERSION,
     stats: store.getStats({ agentId }),
+    inbox: store.getInboxCounts(),
     queue: getQueueStats(),
     llm: llm.ok ? { status: 'ok', provider: llm.provider, version: llm.version } : { status: 'unavailable', provider: llm.provider },
     weekly: {
@@ -600,6 +601,11 @@ function statusPayload(agentId = '') {
 async function handleStatus(req, res, url) {
   const query = parseQuery(url);
   sendOk(res, statusPayload(query.agent_id));
+}
+
+async function handleInbox(req, res, url) {
+  const query = parseQuery(url);
+  sendOk(res, store.getInbox({ limit: query.limit }));
 }
 
 function categoriesPayload() {
@@ -998,6 +1004,7 @@ async function route(req, res) {
   if (method === 'GET' && pathname === '/api/settings') return handleGetSettings(req, res);
   if (method === 'POST' && pathname === '/api/settings/password') return handleSetPassword(req, res);
   if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res, url);
+  if (method === 'GET' && pathname === '/api/inbox') return handleInbox(req, res, url);
   if (method === 'GET' && pathname === '/api/activity') return handleActivity(req, res, url);
   if (method === 'GET' && pathname === '/api/agents') return handleAgents(req, res);
   if (method === 'GET' && pathname === '/api/runs') return handleRuns(req, res, url);

@@ -243,6 +243,46 @@ export function getStats(options = {}) {
   };
 }
 
+// 收件箱是全局视图：待处理条目和待审批提案跨所有专家汇总。
+export function getInboxCounts() {
+  const db = getDb();
+  const entries = db
+    .prepare(
+      "SELECT COUNT(*) AS c FROM entries WHERE deleted_at IS NULL AND status IN ('pending', 'processing')"
+    )
+    .get().c;
+  const proposals = db.prepare("SELECT COUNT(*) AS c FROM proposals WHERE status = 'pending'").get().c;
+  return {
+    entries: Number(entries),
+    proposals: Number(proposals),
+    total: Number(entries) + Number(proposals)
+  };
+}
+
+export function getInbox(options = {}) {
+  const db = getDb();
+  const limit = Math.min(100, Math.max(1, Number(options.limit) || 50));
+  const counts = getInboxCounts();
+  const rows = db
+    .prepare(`${entrySelect(false)} ${ENTRY_FROM}
+      WHERE e.deleted_at IS NULL AND e.status IN ('pending', 'processing')
+      ORDER BY COALESCE(c.published_at, c.captured_at) DESC LIMIT ?`)
+    .all(limit);
+  const byAgent = db
+    .prepare(`SELECT agent_id, COUNT(*) AS c FROM entries
+      WHERE deleted_at IS NULL AND status IN ('pending', 'processing')
+      GROUP BY agent_id ORDER BY c DESC`)
+    .all()
+    .map((row) => ({ agent_id: row.agent_id || 'knowledge', count: Number(row.c) }));
+  return {
+    counts,
+    entries: rows.map((row) => rowToEntry(row)),
+    entriesTotal: counts.entries,
+    byAgent,
+    proposals: listProposals({ status: 'pending' })
+  };
+}
+
 function parseAgent(row) {
   if (!row) return null;
   return {

@@ -767,6 +767,52 @@ test('entries are scoped to their expert and default to knowledge', async () => 
   await purgeEntry('x:tweet:agent-scope-1');
 });
 
+test('inbox aggregates pending entries and proposals across experts', async () => {
+  for (const [id, text] of [
+    ['x:tweet:inbox-knowledge-1', '收件箱里的知识内容。'],
+    ['x:tweet:inbox-idea-1', '收件箱里的想法内容。']
+  ]) {
+    const created = await api('/ingest', { method: 'POST', body: capture(id, text, 'save') });
+    assert.equal(created.status, 202);
+  }
+
+  // 直接置为待处理，避免 mock worker 立刻处理掉；想法专家的条目暂时用 SQL 模拟。
+  const db = getDb();
+  db.prepare("UPDATE entries SET status = 'pending' WHERE id = ?").run('x:tweet:inbox-knowledge-1');
+  db.prepare("UPDATE entries SET status = 'pending', agent_id = 'idea' WHERE id = ?").run('x:tweet:inbox-idea-1');
+  store.createProposal({
+    id: 'proposal-inbox-test',
+    type: 'l1_create',
+    payload: { name: '收件箱测试分类', description: '', reason: '测试全局收件箱' }
+  });
+
+  const inbox = await api('/api/inbox');
+  assert.equal(inbox.status, 200);
+  assert.ok(inbox.data.entries.some((item) => item.id === 'x:tweet:inbox-knowledge-1'));
+  assert.ok(inbox.data.entries.some((item) => item.id === 'x:tweet:inbox-idea-1'));
+  assert.ok(inbox.data.entries.every((item) => ['pending', 'processing'].includes(item.status)));
+  assert.ok(inbox.data.proposals.some((item) => item.id === 'proposal-inbox-test'));
+  assert.ok(inbox.data.byAgent.some((item) => item.agent_id === 'knowledge' && item.count >= 1));
+  assert.ok(inbox.data.byAgent.some((item) => item.agent_id === 'idea' && item.count >= 1));
+  assert.equal(inbox.data.counts.entries, inbox.data.entriesTotal);
+  assert.equal(inbox.data.counts.proposals, inbox.data.proposals.length);
+
+  // 状态接口带全局收件箱计数，且不受 agent_id 过滤影响。
+  const status = await api('/api/status?agent_id=knowledge');
+  assert.equal(status.data.inbox.total, inbox.data.counts.total);
+  assert.ok(status.data.inbox.proposals >= 1);
+
+  // 批准后提案离开收件箱。
+  const approved = await api('/api/proposals/proposal-inbox-test/approve', { method: 'POST', body: {} });
+  assert.equal(approved.status, 200);
+  const after = await api('/api/inbox');
+  assert.ok(!after.data.proposals.some((item) => item.id === 'proposal-inbox-test'));
+
+  store.archiveCategory(approved.data.category.key, { targetKey: 'ai', actor: 'user' });
+  await purgeEntry('x:tweet:inbox-knowledge-1');
+  await purgeEntry('x:tweet:inbox-idea-1');
+});
+
 test('re-sending the same id upgrades a saved entry', async () => {
   const result = await api('/ingest', {
     method: 'POST',
