@@ -3158,7 +3158,30 @@
     const section = el('section', { class: 'detail-section routing-stats' });
     const head = el('div', { class: 'assistant-section-head' });
     head.append(el('h3', { text: '路由校准' }));
-    head.append(el('span', { class: 'muted small', text: `近 ${stats.days} 天` }));
+    const actions = el('div', { class: 'task-brief-actions' });
+    const buttons = [];
+    const load = async (days) => {
+      if (days === stats.days) return;
+      buttons.forEach((button) => (button.disabled = true));
+      try {
+        const next = await api(`/api/routing/stats?days=${days}`);
+        section.replaceWith(routingStatsSection(next));
+      } catch (err) {
+        buttons.forEach((button) => (button.disabled = false));
+        notifyError(err);
+      }
+    };
+    for (const days of [7, 30, 90]) {
+      const button = el('button', {
+        class: days === stats.days ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-ghost',
+        type: 'button',
+        text: `近 ${days} 天`
+      });
+      button.onclick = () => load(days);
+      buttons.push(button);
+      actions.append(button);
+    }
+    head.append(actions);
     section.append(head);
     section.append(el('p', { class: 'muted small', text: stats.summary }));
     if (stats.agents?.length) {
@@ -3235,7 +3258,7 @@
       return;
     }
 
-    if (routingData?.total) content.append(routingStatsSection(routingData));
+    if (routingData) content.append(routingStatsSection(routingData));
 
     const grid = el('div', { class: 'agent-grid' });
     for (const agent of state.agents) grid.append(agentCard(agent));
