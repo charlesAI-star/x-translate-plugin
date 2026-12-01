@@ -1011,6 +1011,59 @@
     return section;
   }
 
+  function ideaFollowUpSection(ideas) {
+    const section = el('section', { class: 'assistant-ideas' });
+    const head = el('div', { class: 'assistant-section-head' });
+    head.append(el('h3', { text: '想法跟进' }));
+    head.append(el('span', { class: 'muted small', text: ideas.summary || '' }));
+    section.append(head);
+    const focus = (ideas.groups || []).filter(
+      (group) => ['actionable', 'validating'].includes(group.stage) && group.count
+    );
+    for (const group of focus) {
+      const block = el('div', { class: 'idea-followup-group' });
+      block.append(
+        el(
+          'h4',
+          {},
+          el('span', { text: group.label }),
+          el('span', { class: 'muted small', text: String(group.count) })
+        )
+      );
+      const list = el('div', { class: 'task-brief-list' });
+      for (const item of group.items.slice(0, 5)) {
+        const meta = item.next_steps?.[0] || item.questions?.[0] || item.summary || '';
+        list.append(
+          el(
+            'button',
+            {
+              class: 'task-brief-item',
+              type: 'button',
+              onclick: () => openEntry(item.entry_id)
+            },
+            el('span', { class: 'task-brief-title', text: item.title }),
+            meta ? el('span', { class: 'task-brief-meta muted small', text: meta }) : null
+          )
+        );
+      }
+      block.append(list);
+      if (group.count > 5) block.append(el('p', { class: 'muted small', text: `还有 ${group.count - 5} 个` }));
+      section.append(block);
+    }
+    const others = (ideas.groups || []).filter(
+      (group) => !['actionable', 'validating'].includes(group.stage) && group.count
+    );
+    if (others.length) {
+      section.append(
+        el('p', {
+          class: 'muted small',
+          text: others.map((group) => `${group.label} ${group.count}`).join(' · ')
+        })
+      );
+    }
+    return section;
+  }
+
   async function renderAssistantView() {
     const content = $('#content');
     if (!content) return;
@@ -1098,6 +1151,9 @@
 
     const taskBrief = data.tasks;
     if (taskBrief?.day?.counts?.total) content.append(taskBriefSection(taskBrief));
+
+    const ideas = data.ideas;
+    if (ideas?.counts?.actionable || ideas?.counts?.validating) content.append(ideaFollowUpSection(ideas));
 
     const inbox = data.inbox || [];
     if (inbox.length) {
