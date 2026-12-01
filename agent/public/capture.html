@@ -106,6 +106,12 @@
           </label>
           <button class="btn btn-primary capture-save" type="submit" id="save-btn">保存</button>
         </div>
+        <label class="field capture-case hidden" id="capture-case-field">
+          <span>加入案例（可选）</span>
+          <select id="capture-case">
+            <option value="">不加入案例</option>
+          </select>
+        </label>
         <p class="muted small capture-agent-hint">助理推荐会按关键词和健康指标在本机选择专家，也可以手动指定。想法教练梳理思路；任务回顾管家提取行动项；健康助手只在本机识别指标，不调用模型、不上传原文。</p>
         <p id="capture-error" class="capture-error hidden" role="alert"></p>
       </form>
