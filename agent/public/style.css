@@ -908,6 +908,22 @@ textarea:focus {
   font-size: 11px;
 }
 
+/* Routing calibration */
+
+.routing-agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.routing-agent-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
 /* Cases */
 
 .case-form {

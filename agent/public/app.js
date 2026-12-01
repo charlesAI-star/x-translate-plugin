@@ -2736,6 +2736,39 @@
     return card;
   }
 
+  function routingStatsSection(stats) {
+    const section = el('section', { class: 'detail-section routing-stats' });
+    const head = el('div', { class: 'assistant-section-head' });
+    head.append(el('h3', { text: '路由校准' }));
+    head.append(el('span', { class: 'muted small', text: `近 ${stats.days} 天` }));
+    section.append(head);
+    section.append(el('p', { class: 'muted small', text: stats.summary }));
+    if (stats.agents?.length) {
+      const list = el('div', { class: 'routing-agent-list' });
+      for (const item of stats.agents) {
+        list.append(
+          el(
+            'div',
+            { class: 'routing-agent-row' },
+            el('span', { text: agentName(item.agent_id) }),
+            el('span', {
+              class: 'muted small',
+              text: `${item.count} 次${item.changed ? ` · ${item.changed} 条后来改派` : ''}`
+            })
+          )
+        );
+      }
+      section.append(list);
+    }
+    section.append(
+      el('p', {
+        class: 'muted small',
+        text: '统计来自本地路由事件和改派记录，只用于观察规则是否准确，不会自动调整规则。'
+      })
+    );
+    return section;
+  }
+
   async function renderAgentsView() {
     const content = $('#content');
     if (!content) return;
@@ -2743,8 +2776,13 @@
     content.append(el('div', { class: 'skeleton', style: 'height:120px' }));
     let agentsData;
     let runsData;
+    let routingData;
     try {
-      [agentsData, runsData] = await Promise.all([api('/api/agents'), api('/api/runs?limit=10')]);
+      [agentsData, runsData, routingData] = await Promise.all([
+        api('/api/agents'),
+        api('/api/runs?limit=10'),
+        api('/api/routing/stats')
+      ]);
     } catch (err) {
       clear(content);
       content.append(el('div', { class: 'empty' }, el('h3', { text: '加载失败' }), el('p', { text: err.message })));
@@ -2778,6 +2816,8 @@
       );
       return;
     }
+
+    if (routingData?.total) content.append(routingStatsSection(routingData));
 
     const grid = el('div', { class: 'agent-grid' });
     for (const agent of state.agents) grid.append(agentCard(agent));
