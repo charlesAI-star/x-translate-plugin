@@ -280,6 +280,41 @@ a:hover {
   padding: 2px 6px 2px 0;
 }
 
+.cat-toggle {
+  width: 18px;
+  height: 22px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--faint);
+}
+
+.cat-toggle:hover {
+  background: var(--panel-3);
+  color: var(--ink);
+}
+
+.cat-toggle-empty {
+  pointer-events: none;
+}
+
+.cat-chevron {
+  width: 0;
+  height: 0;
+  border-left: 4.5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform 0.12s ease;
+}
+
+.cat-group.expanded .cat-chevron {
+  transform: rotate(90deg);
+}
+
 .cat-row:hover {
   background: var(--panel-2);
 }
@@ -329,8 +364,8 @@ a:hover {
 }
 
 .cat-children {
-  margin-left: 13px;
-  padding-left: 6px;
+  margin-left: 16px;
+  padding-left: 8px;
   border-left: 1px solid var(--line);
   display: flex;
   flex-direction: column;

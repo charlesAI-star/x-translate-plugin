@@ -1,7 +1,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
   PUBLIC_DIR,
@@ -327,6 +328,33 @@ function contentTypeFor(file) {
   return 'application/octet-stream';
 }
 
+const staticAssetCache = new Map();
+const STATIC_ASSETS = new Set(['app.js', 'style.css', 'capture.js', 'capture.css']);
+
+function assetVersion(file) {
+  const stat = fs.statSync(file);
+  const cached = staticAssetCache.get(file);
+  if (cached && cached.mtimeMs === stat.mtimeMs) return cached.version;
+  const raw = fs.readFileSync(file);
+  const version = createHash('sha1').update(raw).digest('hex').slice(0, 12);
+  staticAssetCache.set(file, {
+    mtimeMs: stat.mtimeMs,
+    version,
+    raw,
+    gzip: gzipSync(raw, { level: 9 })
+  });
+  return version;
+}
+
+function versionedHtml(file) {
+  const html = fs.readFileSync(file, 'utf8');
+  return html.replace(/(["'])\/(app\.js|style\.css|capture\.js|capture\.css)\1/g, (match, quote, name) => {
+    const assetFile = path.join(PUBLIC_DIR, name);
+    if (!fs.existsSync(assetFile)) return match;
+    return `${quote}/${name}?v=${assetVersion(assetFile)}${quote}`;
+  });
+}
+
 function serveStatic(req, res, pathname) {
   const map = {
     '/': 'index.html',
@@ -343,11 +371,39 @@ function serveStatic(req, res, pathname) {
   if (!rel) return false;
   const file = path.join(PUBLIC_DIR, rel);
   if (!file.startsWith(PUBLIC_DIR) || !fs.existsSync(file)) return false;
+  const isAsset = STATIC_ASSETS.has(rel);
+  const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  let body;
+  let etag;
+  let cacheControl;
+  if (isAsset) {
+    assetVersion(file);
+    const cached = staticAssetCache.get(file);
+    etag = `"${cached.version}"`;
+    body = acceptsGzip ? cached.gzip : cached.raw;
+    // 文件名带内容版本查询串，可以放心长期缓存，部署后自动失效。
+    cacheControl = 'public, max-age=31536000, immutable';
+  } else {
+    const html = versionedHtml(file);
+    body = Buffer.from(html);
+    etag = `"${createHash('sha1').update(body).digest('hex').slice(0, 12)}"`;
+    if (acceptsGzip) body = gzipSync(body, { level: 9 });
+    cacheControl = 'no-cache';
+  }
   securityHeaders(res);
+  res.setHeader('ETag', etag);
+  res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader('Cache-Control', cacheControl);
+  if (req.headers['if-none-match'] === etag) {
+    res.statusCode = 304;
+    res.end();
+    return true;
+  }
   res.setHeader('Content-Type', contentTypeFor(file));
-  res.setHeader('Cache-Control', 'no-cache');
+  if (acceptsGzip) res.setHeader('Content-Encoding', 'gzip');
+  res.setHeader('Content-Length', body.length);
   res.statusCode = 200;
-  fs.createReadStream(file).pipe(res);
+  res.end(body);
   return true;
 }
 
@@ -505,10 +561,11 @@ async function handleUploadFile(req, res, pathname) {
   fs.createReadStream(file).pipe(res);
 }
 
-async function handleStatus(req, res) {
+function statusPayload() {
   const config = loadConfig();
   const llm = checkLlm();
-  sendOk(res, {
+  const currentWeekly = store.getActiveWeeklyRun();
+  return {
     service: config.serviceName || 'x-knowledge-agent',
     version: VERSION,
     stats: store.getStats(),
@@ -520,15 +577,59 @@ async function handleStatus(req, res) {
       hour: config.weekly.hour,
       minute: config.weekly.minute
     },
-    currentWeekly: store.getActiveWeeklyRun()
+    currentWeekly: currentWeekly
       ? {
-          id: store.getActiveWeeklyRun().id,
-          status: store.getActiveWeeklyRun().status,
-          phase: store.getActiveWeeklyRun().phase,
-          progress: store.getActiveWeeklyRun().progress
+          id: currentWeekly.id,
+          status: currentWeekly.status,
+          phase: currentWeekly.phase,
+          progress: currentWeekly.progress
         }
       : null
-  });
+  };
+}
+
+async function handleStatus(req, res) {
+  sendOk(res, statusPayload());
+}
+
+function categoriesPayload() {
+  return {
+    tree: store.buildCategoryTree(),
+    all: store.listAllCategories(),
+    pendingProposals: store.listProposals({ status: 'pending' })
+  };
+}
+
+async function handleBootstrap(req, res, url) {
+  const method = authMethod(req) || (authorized(req) ? 'local' : '');
+  const session = {
+    authenticated: Boolean(method),
+    method: method || null,
+    passwordConfigured: Boolean(loadConfig().auth.passwordHash)
+  };
+  if (!method) {
+    sendOk(res, { session });
+    return;
+  }
+  const query = parseQuery(url);
+  const payload = {
+    session,
+    status: statusPayload(),
+    categories: categoriesPayload()
+  };
+  if (query.entries === '1') {
+    payload.entries = store.listEntries({
+      q: query.q,
+      category: query.category,
+      status: query.status,
+      deleted: query.deleted === '1' || query.deleted === 'true',
+      date: query.date,
+      sort: query.sort,
+      limit: query.limit,
+      offset: query.offset
+    });
+  }
+  sendOk(res, payload);
 }
 
 async function handleListEntries(req, res, url) {
@@ -670,11 +771,7 @@ async function handleNote(req, res, noteId, method) {
 
 async function handleCategories(req, res, method) {
   if (method === 'GET') {
-    sendOk(res, {
-      tree: store.buildCategoryTree(),
-      all: store.listAllCategories(),
-      pendingProposals: store.listProposals({ status: 'pending' })
-    });
+    sendOk(res, categoriesPayload());
     return;
   }
   if (method === 'POST') {
@@ -842,6 +939,7 @@ async function route(req, res) {
   if (method === 'POST' && pathname === '/ingest') return handleIngest(req, res);
   if (method === 'POST' && pathname === '/api/auth/login') return handleLogin(req, res);
   if (method === 'GET' && pathname === '/api/auth/session') return handleAuthSession(req, res);
+  if (method === 'GET' && pathname === '/api/bootstrap') return handleBootstrap(req, res, url);
   if (method === 'POST' && pathname === '/api/auth/logout') return handleLogout(req, res);
 
   if (pathname.startsWith('/api/') && !authorized(req)) {
@@ -950,6 +1048,9 @@ export function startServer() {
   startWorker();
   startScheduler();
   const server = http.createServer(handler);
+  // 远程访问经过 SSH 反向隧道，长连接可以避免每个请求重新建立隧道通道。
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
   server.listen(config.port, config.host, () => {
     const address = server.address();
     const port = address && typeof address === 'object' ? address.port : config.port;

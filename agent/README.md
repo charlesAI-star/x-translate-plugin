@@ -31,6 +31,8 @@ node agent/server.js
 
 打开 <http://127.0.0.1:8787> 进入知识库管理页；手动收藏页在 <http://127.0.0.1:8787/capture>。设置远程密码后，手机或另一台电脑打开域名根路径即可登录查看知识库，侧栏「新增内容」进入富文本收藏页，收藏页右上角「查看知识库」返回列表。
 
+远程访问要经过 VPS 和 SSH 反向隧道，每次请求都有固定往返延迟。服务端为此做了几项优化：首屏用 `/api/bootstrap` 合并会话、状态、分类和列表请求；静态资源带内容版本号并长期缓存，重复打开不再下载；HTML/JS/CSS 在 agent 侧先 gzip 再进隧道；HTTP keep-alive 延长到 65 秒，减少重建隧道连接的次数。如果仍然偏慢，主要瓶颈通常是 Mac 所在网络到 VPS 的延迟和上行带宽，可考虑更换更近的 VPS 或改用其他隧道方案。
+
 插件设置：
 
 1. 打开扩展设置页 →「超级复制」→ 启用。
@@ -88,7 +90,7 @@ Agent 会禁用 Claude CLI 的工具（Bash、文件读写、Web 访问等），
 
 - **全部内容 / 待整理 / 仅保存 / 待分析 / 已分析 / 失败**：按状态筛选。
 - **活跃记录**：GitHub 风格热力图，展示最近一年或指定年份每天的新增、想法、分类调整、周整理和 AI 分析；点击日期可筛选当天内容。
-- **分类树**：点击一级或二级分类过滤内容；固定分类带「固定」标记。
+- **分类树**：一级分类默认收起，点击名称前的三角展开/收起二级分类；展开状态会记住在浏览器本地。点击一级或二级分类过滤内容；固定分类带「固定」标记。
 - **内容详情**：
   - 查看摘要、要点、标签、原文、引用推文、整串推文、链接和图片/视频媒体；
   - 手动移动分类；
@@ -187,7 +189,7 @@ node agent/cli.js status --endpoint http://127.0.0.1:8787 --token your-token
 
 ## HTTP API
 
-除 `/health`、`/ingest` 和 `/api/auth/*` 外，`/api/*` 需要 Bearer Token 或有效的密码会话 Cookie。
+除 `/health`、`/ingest`、`/api/auth/*` 和 `/api/bootstrap` 外，`/api/*` 需要 Bearer Token 或有效的密码会话 Cookie。`/api/bootstrap` 未登录时只返回登录状态，登录后一次返回首屏所需的会话、状态、分类和条目列表。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -198,6 +200,7 @@ node agent/cli.js status --endpoint http://127.0.0.1:8787 --token your-token
 | `GET` | `/uploads/:file` | 读取本机上传的图片；本机直连免登录，远程需要密码会话 |
 | `POST` | `/api/auth/login` | 密码登录，设置会话 Cookie |
 | `GET` | `/api/auth/session` | 当前登录状态 |
+| `GET` | `/api/bootstrap` | 首屏合并请求；未登录只返回登录状态，登录后含 `status/categories`，`?entries=1` 时附带列表 |
 | `POST` | `/api/auth/logout` | 注销当前密码会话 |
 | `GET` | `/api/settings` | 读取是否已设置密码 |
 | `POST` | `/api/settings/password` | 设置/清除密码，仅 Token 或本机直连可调用 |

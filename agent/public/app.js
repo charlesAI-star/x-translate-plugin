@@ -2,6 +2,7 @@
   'use strict';
 
   const TOKEN_KEY = 'xtr.kb.token';
+  const EXPANDED_KEY = 'xtr.kb.expandedCategories';
   const PAGE_SIZE = 30;
   const STATUS_LABELS = {
     pending: '待整理',
@@ -48,6 +49,7 @@
     tree: [],
     all: [],
     pendingProposals: [],
+    expandedCategories: loadExpandedCategories(),
     entry: null,
     weekly: null,
     currentWeekly: null,
@@ -319,14 +321,18 @@
 
   /* Status and categories */
 
-  async function refreshStatus() {
-    const data = await api('/api/status');
+  function applyStatus(data) {
     state.stats = data.stats;
     state.currentWeekly = data.currentWeekly;
     updateCounts();
     updateLlmStatus(data.llm);
     updateRunButton();
     if (state.currentWeekly) startWeeklyPolling();
+  }
+
+  async function refreshStatus() {
+    const data = await api('/api/status');
+    applyStatus(data);
     return data;
   }
 
@@ -372,8 +378,7 @@
     }
   }
 
-  async function refreshCategories() {
-    const data = await api('/api/categories');
+  function applyCategories(data) {
     state.tree = data.tree || [];
     state.all = data.all || [];
     state.pendingProposals = data.pendingProposals || [];
@@ -384,12 +389,41 @@
       badgeNode.textContent = String(count);
       badgeNode.classList.toggle('hidden', !count);
     }
+  }
+
+  async function refreshCategories() {
+    const data = await api('/api/categories');
+    applyCategories(data);
     return data;
   }
 
   function categoryName(key) {
     const category = state.all.find((item) => item.key === key);
     return category ? category.name : key;
+  }
+
+  function loadExpandedCategories() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(EXPANDED_KEY) || '[]');
+      return new Set(Array.isArray(parsed) ? parsed.filter((key) => typeof key === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  function saveExpandedCategories() {
+    try {
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...state.expandedCategories]));
+    } catch {
+      // 隐私模式下 localStorage 可能不可写，忽略即可。
+    }
+  }
+
+  function toggleCategory(key) {
+    if (state.expandedCategories.has(key)) state.expandedCategories.delete(key);
+    else state.expandedCategories.add(key);
+    saveExpandedCategories();
+    renderCategoryTree();
   }
 
   function renderCategoryTree() {
@@ -402,8 +436,11 @@
     }
     for (const l1 of state.tree) {
       const group = el('div', { class: 'cat-group' });
-      group.append(categoryRow(l1, 'l1'));
-      if (l1.children?.length) {
+      const hasChildren = Boolean(l1.children?.length);
+      const expanded = hasChildren && state.expandedCategories.has(l1.key);
+      group.classList.toggle('expanded', expanded);
+      group.append(categoryRow(l1, 'l1', { hasChildren, expanded }));
+      if (expanded) {
         const children = el('div', { class: 'cat-children' });
         for (const l2 of l1.children) children.append(categoryRow(l2, 'l2'));
         group.append(children);
@@ -412,13 +449,32 @@
     }
   }
 
-  function categoryRow(category, level) {
+  function categoryRow(category, level, options = {}) {
     const active =
       state.view === 'entries' &&
       !state.deleted &&
       !state.status &&
       state.category === category.key;
     const row = el('div', { class: `cat-row ${level} ${active ? 'active' : ''}` });
+    if (level === 'l1') {
+      if (options.hasChildren) {
+        const toggle = el('button', {
+          class: 'cat-toggle',
+          type: 'button',
+          'aria-expanded': options.expanded ? 'true' : 'false',
+          'aria-label': options.expanded ? '收起子分类' : '展开子分类',
+          title: options.expanded ? '收起子分类' : '展开子分类',
+          onclick: (event) => {
+            event.stopPropagation();
+            toggleCategory(category.key);
+          }
+        });
+        toggle.append(el('span', { class: 'cat-chevron' }));
+        row.append(toggle);
+      } else {
+        row.append(el('span', { class: 'cat-toggle cat-toggle-empty', 'aria-hidden': 'true' }));
+      }
+    }
     const button = el('button', {
       class: 'cat-name',
       type: 'button',
@@ -477,20 +533,24 @@
 
   /* Entries view */
 
+  function entriesQuery() {
+    const params = new URLSearchParams();
+    if (state.q) params.set('q', state.q);
+    if (state.category) params.set('category', state.category);
+    if (state.status) params.set('status', state.status);
+    if (state.deleted) params.set('deleted', '1');
+    if (state.date) params.set('date', state.date);
+    params.set('sort', state.sort);
+    params.set('limit', String(state.limit));
+    return params;
+  }
+
   async function loadEntries() {
     state.loading = true;
     state.loadError = null;
     renderEntriesView();
     try {
-      const params = new URLSearchParams();
-      if (state.q) params.set('q', state.q);
-      if (state.category) params.set('category', state.category);
-      if (state.status) params.set('status', state.status);
-      if (state.deleted) params.set('deleted', '1');
-      if (state.date) params.set('date', state.date);
-      params.set('sort', state.sort);
-      params.set('limit', String(state.limit));
-      const data = await api(`/api/entries?${params.toString()}`);
+      const data = await api(`/api/entries?${entriesQuery().toString()}`);
       state.items = data.items || [];
       state.total = data.total || 0;
     } catch (err) {
@@ -2754,9 +2814,15 @@
   }
 
   async function bootstrap() {
-    let session;
+    let data;
     try {
-      session = await api('/api/auth/session');
+      // 首屏把会话、状态、分类和列表合并成一次请求，减少远程访问的往返次数。
+      const params = new URLSearchParams();
+      if (state.view === 'entries') {
+        params.set('entries', '1');
+        for (const [key, value] of entriesQuery()) params.set(key, value);
+      }
+      data = await api(`/api/bootstrap?${params.toString()}`);
     } catch (err) {
       const content = $('#content');
       if (content) {
@@ -2772,6 +2838,7 @@
       }
       return;
     }
+    const session = data.session || {};
     state.passwordConfigured = Boolean(session.passwordConfigured);
     state.authMethod = session.method || '';
     updateAuthUi();
@@ -2780,30 +2847,19 @@
       showAuthDialog(state.passwordConfigured ? 'password' : 'token');
       return;
     }
-    try {
-      await refreshStatus();
-      await refreshCategories();
-    } catch (err) {
-      if (err.code !== 'AUTH_REQUIRED') {
-        const content = $('#content');
-        if (content) {
-          clear(content);
-          content.append(
-            el(
-              'div',
-              { class: 'empty' },
-              el('h3', { text: '无法连接知识库服务' }),
-              el('p', { text: err.message || '请检查网络或本机 agent 是否在运行' })
-            )
-          );
-        }
-      }
-      return;
-    }
+    if (data.status) applyStatus(data.status);
+    if (data.categories) applyCategories(data.categories);
     updateNav();
     $('#topbar')?.classList.toggle('hidden', state.view !== 'entries');
-    if (state.view === 'entries') loadEntries();
-    else if (state.view === 'weekly') renderWeeklyView();
+    if (state.view === 'entries') {
+      if (data.entries) {
+        state.items = data.entries.items || [];
+        state.total = data.entries.total || 0;
+        renderEntriesView();
+      } else {
+        loadEntries();
+      }
+    } else if (state.view === 'weekly') renderWeeklyView();
     else if (state.view === 'summaries') renderSummariesView();
     else if (state.view === 'categories') renderCategoriesView();
     else if (state.view === 'activity') renderActivityView();

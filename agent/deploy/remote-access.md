@@ -164,6 +164,17 @@ Token 填同一个值。插件会调用 `POST https://kb.dreamtohaha.fun:8443/in
 
 密码只保存 scrypt 哈希到本机 `config.json`；会话保存在本机 SQLite 的 `sessions` 表，默认 30 天过期。修改或清除密码会立即注销所有密码会话。
 
+### 远程访问速度
+
+域名访问的请求路径是：浏览器 → VPS Caddy → SSH 反向隧道 → 本机 agent。延迟主要来自本机到 VPS 的网络往返（可用 `ping 65.49.209.151` 查看）和本机上行带宽。服务端已经做了这些优化：
+
+- 首屏 `/api/bootstrap` 一次返回会话、状态、分类和第一页列表，避免 4 次串行往返；
+- HTML/JS/CSS 在 agent 侧先 gzip 再进隧道，减少上行数据量；
+- JS/CSS 使用内容版本号（`?v=...`）和长期缓存，重复打开不再下载；HTML 使用 ETag 重新验证；
+- HTTP keep-alive 延长到 65 秒，尽量复用已建立的隧道连接。
+
+如果仍然明显偏慢，优先检查本机到 VPS 的 RTT 和上行带宽。换一个离本机更近的 VPS，或改用 Cloudflare Tunnel / Tailscale 等隧道方案，通常比继续优化应用层更有效。
+
 ## 6. 安全建议
 
 1. 只开放 80/8443（443 留给现有 xray）；SSH 端口限制来源 IP，或至少使用密钥登录并关闭密码登录。

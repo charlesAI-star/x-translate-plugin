@@ -252,6 +252,45 @@ test('serves the web UI', async () => {
   assert.match(html, /app\.js/);
 });
 
+test('static assets are versioned, cached and revalidated', async () => {
+  const page = await fetch(`${base}/`);
+  const html = await page.text();
+  const match = html.match(/\/app\.js\?v=([a-f0-9]{12})/);
+  assert.ok(match, 'HTML should reference a versioned app.js');
+  assert.match(html, /\/style\.css\?v=[a-f0-9]{12}/);
+  assert.equal(page.headers.get('cache-control'), 'no-cache');
+
+  const asset = await fetch(`${base}/app.js?v=${match[1]}`);
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get('cache-control') || '', /immutable/);
+  const etag = asset.headers.get('etag');
+  assert.ok(etag);
+
+  const gzip = await fetch(`${base}/app.js?v=${match[1]}`, { headers: { 'Accept-Encoding': 'gzip' } });
+  assert.equal(gzip.status, 200);
+  assert.equal(gzip.headers.get('content-encoding'), 'gzip');
+
+  const cached = await fetch(`${base}/app.js?v=${match[1]}`, { headers: { 'If-None-Match': etag } });
+  assert.equal(cached.status, 304);
+});
+
+test('bootstrap returns session, status, categories and entries in one request', async () => {
+  const result = await api('/api/bootstrap?entries=1&limit=5');
+  assert.equal(result.status, 200);
+  assert.equal(result.data.session.authenticated, true);
+  assert.equal(result.data.session.method, 'token');
+  assert.equal(typeof result.data.status.stats, 'object');
+  assert.ok(Array.isArray(result.data.categories.tree));
+  assert.ok(Array.isArray(result.data.entries.items));
+  assert.ok(result.data.entries.items.length <= 5);
+
+  const anonymous = await api('/api/bootstrap?entries=1', { auth: false });
+  assert.equal(anonymous.status, 200);
+  assert.equal(anonymous.data.session.authenticated, false);
+  assert.equal(anonymous.data.status, undefined);
+  assert.equal(anonymous.data.entries, undefined);
+});
+
 test('serves the public capture page and its assets', async () => {
   const page = await fetch(`${base}/capture`);
   assert.equal(page.status, 200);
