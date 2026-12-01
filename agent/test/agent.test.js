@@ -712,12 +712,12 @@ test('agent registry lists the enabled experts', async () => {
   assert.ok(idea);
   assert.equal(idea.name, '想法教练');
   assert.equal(idea.enabled, true);
-  assert.equal(idea.prompt_version, 'idea.v1');
+  assert.equal(idea.prompt_version, 'idea.v2');
   const task = result.data.agents.find((agent) => agent.id === 'task');
   assert.ok(task);
   assert.equal(task.name, '任务回顾管家');
   assert.equal(task.enabled, true);
-  assert.equal(task.prompt_version, 'task.v1');
+  assert.equal(task.prompt_version, 'task.v2');
   const health = result.data.agents.find((agent) => agent.id === 'health');
   assert.ok(health);
   assert.equal(health.name, '健康助手');
@@ -904,10 +904,196 @@ test('idea coach analyzes idea entries and records a trace', async () => {
   assert.ok(ideaRun);
   assert.equal(ideaRun.agent_id, 'idea');
   assert.equal(ideaRun.status, 'done');
-  assert.equal(ideaRun.prompt_version, 'idea.v1');
+  assert.equal(ideaRun.prompt_version, 'idea.v2');
   assert.equal(ideaRun.output.stage, 'exploring');
 
   await purgeEntry('x:tweet:idea-1');
+});
+
+test('expert questions wait in the inbox and answers feed the next run', async () => {
+  const id = 'x:tweet:idea-question-1';
+  const prompts = [];
+  let ideaRuns = 0;
+  setMockHandler(({ task, prompt }) => {
+    if (task !== 'idea') return defaultMockHandler({ task, prompt });
+    const base = defaultMockHandler({ task, prompt });
+    prompts.push(prompt);
+    ideaRuns += 1;
+    if (ideaRuns === 1) {
+      return {
+        ...base,
+        needs_user: {
+          question: '这条想法更想做成产品还是先写篇文章？',
+          options: ['做成产品', '先写篇文章']
+        }
+      };
+    }
+    return {
+      ...base,
+      title: '结合回答后的想法标题',
+      // 模型重复问同一个问题时应被抑制，不再生成新的待回答提案。
+      needs_user: {
+        question: '这条想法更想做成产品还是先写篇文章？',
+        options: ['做成产品', '先写篇文章']
+      }
+    };
+  });
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(id, '想法：把个人助理做成长期项目，但还没决定形态。', 'full'),
+        agentId: 'idea'
+      }
+    });
+
+    const question = await waitFor(async () => {
+      const pending = (await api('/api/proposals?status=pending')).data.proposals;
+      return pending.find((item) => item.type === 'agent_question' && item.payload.entry_id === id) || null;
+    });
+    assert.equal(question.payload.agent_id, 'idea');
+    assert.equal(question.payload.title, '想法梳理标题');
+    assert.equal(question.payload.question, '这条想法更想做成产品还是先写篇文章？');
+    assert.deepEqual(question.payload.options, ['做成产品', '先写篇文章']);
+    assert.ok(question.run_id);
+    const run = await api(`/api/runs/${encodeURIComponent(question.run_id)}`);
+    assert.equal(run.data.run.output.needs_user, true);
+
+    const inbox = await api('/api/inbox');
+    assert.ok(inbox.data.proposals.some((item) => item.id === question.id));
+
+    const invalid = await api(`/api/proposals/${question.id}/answer`, {
+      method: 'POST',
+      body: { answer: '不在选项里' }
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.data.error.code, 'not_option');
+
+    const wrongAction = await api(`/api/proposals/${question.id}/choose`, {
+      method: 'POST',
+      body: { agent_id: 'idea' }
+    });
+    assert.equal(wrongAction.status, 400);
+
+    const answered = await api(`/api/proposals/${question.id}/answer`, {
+      method: 'POST',
+      body: { answer: '做成产品' }
+    });
+    assert.equal(answered.status, 200);
+    assert.equal(answered.data.proposal.status, 'approved');
+    assert.equal(answered.data.proposal.resolution.answer, '做成产品');
+    assert.ok(answered.data.entry.notes.some((note) => note.body.includes('做成产品')));
+
+    const rerun = await waitStatus(id, ['ready']);
+    assert.equal(rerun.title, '结合回答后的想法标题');
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /用户已经回答过的问题/);
+    assert.match(prompts[1], /做成产品/);
+
+    const pendingAfter = (await api('/api/proposals?status=pending')).data.proposals.filter(
+      (item) => item.type === 'agent_question' && item.payload.entry_id === id
+    );
+    assert.equal(pendingAfter.length, 0);
+
+    const runs = await api('/api/runs?entry_id=' + encodeURIComponent(id));
+    const ideaRunList = runs.data.items.filter((item) => item.task === 'idea');
+    assert.equal(ideaRunList.length, 2);
+    assert.ok(ideaRunList.every((item) => item.prompt_version === 'idea.v2'));
+    assert.equal(ideaRunList.filter((item) => item.output.needs_user).length, 1);
+
+    // 改派会拒绝旧专家待回答的问题。
+    const secondId = 'x:tweet:idea-question-2';
+    ideaRuns = 0;
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(secondId, '想法：先做一个最小版本的个人助理。', 'full'),
+        agentId: 'idea'
+      }
+    });
+    const secondQuestion = await waitFor(async () => {
+      const pending = (await api('/api/proposals?status=pending')).data.proposals;
+      return pending.find((item) => item.type === 'agent_question' && item.payload.entry_id === secondId) || null;
+    });
+    const reassigned = await api(`/api/entries/${encodeURIComponent(secondId)}`, {
+      method: 'PATCH',
+      body: { agent_id: 'knowledge' }
+    });
+    assert.equal(reassigned.status, 200);
+    const secondAfter = (await api('/api/proposals')).data.proposals.find(
+      (item) => item.id === secondQuestion.id
+    );
+    assert.equal(secondAfter.status, 'rejected');
+  } finally {
+    setMockHandler(defaultMockHandler);
+    await purgeEntry(id);
+    await purgeEntry('x:tweet:idea-question-2');
+  }
+});
+
+test('low-confidence results ask whether to keep or retry', async () => {
+  const keepId = 'x:tweet:idea-low-confidence-1';
+  const retryId = 'x:tweet:idea-low-confidence-2';
+  const prompts = [];
+  let ideaRuns = 0;
+  setMockHandler(({ task, prompt }) => {
+    if (task !== 'idea') return defaultMockHandler({ task, prompt });
+    const base = defaultMockHandler({ task, prompt });
+    prompts.push(prompt);
+    ideaRuns += 1;
+    if (ideaRuns === 1) return { ...base, confidence: 0.4 };
+    return { ...base, title: '重试后的想法标题', confidence: 0.9 };
+  });
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(keepId, '想法：把收藏夹变成一个可以对话的助理。', 'full'),
+        agentId: 'idea'
+      }
+    });
+    const keepQuestion = await waitFor(async () => {
+      const pending = (await api('/api/proposals?status=pending')).data.proposals;
+      return pending.find((item) => item.type === 'agent_question' && item.payload.entry_id === keepId) || null;
+    });
+    assert.equal(keepQuestion.payload.question, '这次梳理的把握不大，你想怎么处理？');
+    assert.deepEqual(keepQuestion.payload.options, ['保留这次结果', '重新整理一次']);
+    assert.equal(keepQuestion.payload.keep_option, '保留这次结果');
+
+    const kept = await api(`/api/proposals/${keepQuestion.id}/answer`, {
+      method: 'POST',
+      body: { answer: '保留这次结果' }
+    });
+    assert.equal(kept.status, 200);
+    assert.equal(kept.data.entry.status, 'ready');
+    assert.equal(ideaRuns, 1);
+
+    ideaRuns = 0;
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(retryId, '想法：把每周回顾做成自动生成的简报。', 'full'),
+        agentId: 'idea'
+      }
+    });
+    const retryQuestion = await waitFor(async () => {
+      const pending = (await api('/api/proposals?status=pending')).data.proposals;
+      return pending.find((item) => item.type === 'agent_question' && item.payload.entry_id === retryId) || null;
+    });
+    const retried = await api(`/api/proposals/${retryQuestion.id}/answer`, {
+      method: 'POST',
+      body: { answer: '重新整理一次' }
+    });
+    assert.equal(retried.status, 200);
+    const rerun = await waitStatus(retryId, ['ready']);
+    assert.equal(rerun.title, '重试后的想法标题');
+    assert.equal(ideaRuns, 2);
+    assert.match(prompts[prompts.length - 1], /重新整理一次/);
+  } finally {
+    setMockHandler(defaultMockHandler);
+    await purgeEntry(keepId);
+    await purgeEntry(retryId);
+  }
 });
 
 test('task review extracts action items and records a trace', async () => {
@@ -945,7 +1131,7 @@ test('task review extracts action items and records a trace', async () => {
   assert.ok(taskRun);
   assert.equal(taskRun.agent_id, 'task');
   assert.equal(taskRun.status, 'done');
-  assert.equal(taskRun.prompt_version, 'task.v1');
+  assert.equal(taskRun.prompt_version, 'task.v2');
   assert.equal(taskRun.output.task_count, 2);
 
   await purgeEntry('x:tweet:task-1');

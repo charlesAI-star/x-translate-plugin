@@ -1127,6 +1127,8 @@ export function reassignEntry(id, agentId, { actor = 'user' } = {}) {
       actor,
       payload: { from, to, mode }
     });
+    // 改派后旧专家的问题不再适用。
+    rejectPendingEntryQuestions(id);
   });
   return { entry: getEntry(id), changed: true };
 }
@@ -1396,7 +1398,9 @@ export function purgeEntry(id, { actor = 'user' } = {}) {
     removed.events = Number(db.prepare('DELETE FROM events WHERE entry_id = ?').run(String(id)).changes || 0);
     removed.uploads = Number(db.prepare('DELETE FROM uploads WHERE entry_id = ?').run(String(id)).changes || 0);
     const pendingRoutes = db
-      .prepare("SELECT id, payload_json FROM proposals WHERE type = 'route_choice' AND status = 'pending'")
+      .prepare(
+        "SELECT id, payload_json FROM proposals WHERE type IN ('route_choice', 'agent_question') AND status = 'pending'"
+      )
       .all()
       .filter((proposal) => parseJson(proposal.payload_json, {}).entry_id === String(id));
     for (const proposal of pendingRoutes) {
@@ -2096,7 +2100,9 @@ export function createProposal({ id, runId = null, type, payload, status = 'pend
 
 export function getProposal(id) {
   const row = getDb().prepare('SELECT * FROM proposals WHERE id = ?').get(String(id));
-  return row ? { ...row, payload: parseJson(row.payload_json, {}) } : null;
+  return row
+    ? { ...row, payload: parseJson(row.payload_json, {}), resolution: parseJson(row.resolution_json, null) }
+    : null;
 }
 
 export function listProposals({ status = null } = {}) {
@@ -2104,12 +2110,57 @@ export function listProposals({ status = null } = {}) {
   const rows = status
     ? db.prepare('SELECT * FROM proposals WHERE status = ? ORDER BY created_at DESC').all(String(status))
     : db.prepare('SELECT * FROM proposals ORDER BY created_at DESC LIMIT 200').all();
-  return rows.map((row) => ({ ...row, payload: parseJson(row.payload_json, {}) }));
+  return rows.map((row) => ({
+    ...row,
+    payload: parseJson(row.payload_json, {}),
+    resolution: parseJson(row.resolution_json, null)
+  }));
 }
 
-export function resolveProposal(id, status) {
-  getDb().prepare('UPDATE proposals SET status = ?, resolved_at = ? WHERE id = ?').run(String(status), nowIso(), String(id));
+export function resolveProposal(id, status, resolution = null) {
+  const now = nowIso();
+  if (resolution === null) {
+    getDb()
+      .prepare('UPDATE proposals SET status = ?, resolved_at = ? WHERE id = ?')
+      .run(String(status), now, String(id));
+  } else {
+    getDb()
+      .prepare('UPDATE proposals SET status = ?, resolution_json = ?, resolved_at = ? WHERE id = ?')
+      .run(String(status), JSON.stringify(resolution), now, String(id));
+  }
   return getProposal(id);
+}
+
+// 同一专家重新整理后，旧的待回答问题就过期了。
+export function rejectPendingEntryQuestions(entryId) {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT id, payload_json FROM proposals WHERE type = 'agent_question' AND status = 'pending'")
+    .all()
+    .filter((row) => parseJson(row.payload_json, {}).entry_id === String(entryId));
+  for (const row of rows) {
+    db.prepare("UPDATE proposals SET status = 'rejected', resolved_at = ? WHERE id = ?").run(nowIso(), row.id);
+  }
+  return rows.length;
+}
+
+export function listEntryQuestionAnswers(entryId, agentId = null) {
+  return getDb()
+    .prepare(
+      "SELECT * FROM proposals WHERE type = 'agent_question' AND status = 'approved' AND resolution_json IS NOT NULL ORDER BY resolved_at ASC, created_at ASC"
+    )
+    .all()
+    .map((row) => ({
+      payload: parseJson(row.payload_json, {}),
+      resolution: parseJson(row.resolution_json, {})
+    }))
+    .filter(
+      (row) =>
+        row.payload.entry_id === String(entryId) &&
+        (!agentId || row.payload.agent_id === agentId) &&
+        row.resolution?.answer
+    )
+    .map((row) => ({ question: row.payload.question, answer: row.resolution.answer }));
 }
 
 export function resetStaleProcessing() {

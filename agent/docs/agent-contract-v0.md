@@ -1,6 +1,6 @@
 # 专家 Agent 契约 v0（讨论稿）
 
-> 状态：v0 部分实现。`agents` / `agent_runs` 表、内置专家登记，以及知识管家、想法教练、任务回顾管家和健康助手 v0 的运行轨迹已经落地；案例已有显式关联工作区、用户结论和本地简报 v0；采集页「助理推荐」已有本地规则路由 v0 和同分确认提案，条目支持手动改派；轻量分类器、数值置信度、专家运行级的 `needs_user`、专家自动写入的案例产物和案例内协作仍为讨论稿。
+> 状态：v0 部分实现。`agents` / `agent_runs` 表、内置专家登记，以及知识管家、想法教练、任务回顾管家和健康助手 v0 的运行轨迹已经落地；案例已有显式关联工作区、用户结论和本地简报 v0；采集页「助理推荐」已有本地规则路由 v0 和同分确认提案，条目支持手动改派；想法教练和任务回顾管家已有运行级 `needs_user` 提问 v0，在收件箱回答后重新整理；轻量分类器、置信度校准、专家自动写入的案例产物和案例内协作仍为讨论稿。
 
 当前实现：
 
@@ -8,10 +8,11 @@
 - `agents`：登记 `id / name / domain / enabled / scope / input_schema / output_schema / escalation / prompt_version`。
 - `agent_runs`：记录 `entry_id / agent_id / task / status / input_summary / output / error / model / prompt_version / duration_ms`。
 - 接口：`GET /api/agents`、`GET /api/runs`、`GET /api/runs/:id`，条目详情附带最近 20 条 `agent_runs`。
-- 全局收件箱 v0：`GET /api/inbox` 汇总所有专家 `pending / processing` 的条目和 `pending` 提案；`GET /api/status` 同时返回全局收件箱计数，供侧栏徽标使用。分类提案复用 `POST /api/proposals/:id/approve|reject`；同分路由提案用 `POST /api/proposals/:id/choose` 选择专家；暂不包含「修改后批准」和专家运行级的 `needs_user` 结果。
+- 全局收件箱 v0：`GET /api/inbox` 汇总所有专家 `pending / processing` 的条目和 `pending` 提案；`GET /api/status` 同时返回全局收件箱计数，供侧栏徽标使用。分类提案复用 `POST /api/proposals/:id/approve|reject`；同分路由提案用 `POST /api/proposals/:id/choose` 选择专家；专家提问用 `POST /api/proposals/:id/answer` 回答；暂不包含「修改后批准」。
 - 内置专家：`knowledge`、`idea`、`task` 和 `health` 均已启用。
-- 想法教练 v0：worker 用 `idea.v1` 提示词处理想法条目，输出 `refined_statement / assumptions / questions / next_steps / stage / tags`；标题、摘要和标签写入条目字段，其余存入 `analysis_json`。想法条目不写知识分类，每周分析和知识视图都不会处理它们。
-- 任务回顾管家 v0：worker 用 `task.v1` 提示词处理任务条目，输出 `tasks[]`（标题、截止日期、优先级、下一步）和 `review_summary`；标题、摘要和标签写入条目字段，其余存入 `analysis_json`。任务条目不写知识分类，也不会进入每周分析和知识视图。助理首页另有本地任务简报：只读汇总所有已整理任务条目的行动项，按今天/本周分组并去重，不调用模型。
+- 想法教练 v0：worker 用 `idea.v2` 提示词处理想法条目，输出 `refined_statement / assumptions / questions / next_steps / stage / tags`，并可选返回 `needs_user`；标题、摘要和标签写入条目字段，其余存入 `analysis_json`。想法条目不写知识分类，每周分析和知识视图都不会处理它们。
+- 任务回顾管家 v0：worker 用 `task.v2` 提示词处理任务条目，输出 `tasks[]`（标题、截止日期、优先级、下一步）和 `review_summary`，并可选返回 `needs_user`；标题、摘要和标签写入条目字段，其余存入 `analysis_json`。任务条目不写知识分类，也不会进入每周分析和知识视图。助理首页另有本地任务简报：只读汇总所有已整理任务条目的行动项，按今天/本周分组并去重，不调用模型。
+- 运行级 `needs_user` v0：想法教练或任务回顾管家缺少关键信息时，可在结果中附带一个 `needs_user` 问题（`question` + 2-4 个 `options`），worker 在收件箱写入 `agent_question` 提案并记录 `needs_user` 事件；条目仍正常变为 `ready`。用户回答问题后，提案标记为 approved 并保存 `resolution.answer`，回答同时写入条目标注，条目重新入队；下一次同专家运行会把历史问答放进提示词，避免重复提问。模型返回的 `confidence` 低于 0.6 且没有具体问题时，worker 会追问「保留这次结果还是重新整理」，选择保留则不改动条目、不再重新整理。改派或彻底删除条目会拒绝待回答问题，新一轮整理也会先清理旧的待回答问题。
 - 健康助手 v0：`health.local.v1` 只在本机用规则提取睡眠、体重、运动时长、距离、步数和心率等常见指标，输出 `metrics[]`（类型、名称、数值、单位）和摘要，存入 `analysis_json` 并标记 `local_only: true`。v0 不调用模型、不发送原文、不做云端分析或医疗建议；健康条目不写知识分类，也不会进入每周分析和知识视图。云端聚合分析留待后续版本，届时只发送聚合或脱敏数据。
 - 案例 v0：`cases` / `case_entries` 两张表，案例由用户显式创建，只关联已有条目，不复制、不移动、不自动生成；接口为 `GET/POST /api/cases`、`GET/PATCH/DELETE /api/cases/:id`、`POST/DELETE /api/cases/:id/entries[/:entryId]`、`GET /api/cases/:id/brief`。案例详情按条目返回内容，条目详情附带所属案例；删除案例不删除条目，彻底删除条目会级联移除关联。案例可保存用户填写的 `conclusion`，简报表包含状态、问题、结论和按专家分组的条目摘要，只在本地拼装 Markdown，不调用模型。案例内由专家自动写入的结构化产物和 agent 协作留待后续版本。
 - 路由 v0：`POST /ingest` 的 `agentId: "auto"` 触发 `lib/router.js` 的本地关键词/健康指标打分，阈值 2 分，按「健康 → 任务 → 想法」优先，无候选则回落到 `knowledge`。最高分并列时标记 `ambiguous`，条目先按建议处理，同时写入一条 `route_choice` 提案；用户在收件箱选择候选后通过 `POST /api/proposals/:id/choose` 改派并重新整理，或保留当前专家拒绝提案。响应附带 `route: { reason, signals, ambiguous }`，并写入 `route` 事件；不调用模型、不访问网络。用户也可以在条目详情里改派专家，服务端取消旧运行、清空旧分析、重置为 `inbox` 并重新入队，同时写入 `reassign` 事件。规则路由只在用户显式选择「助理推荐」时运行，不做后台自动分流。
