@@ -1619,6 +1619,114 @@
     return section;
   }
 
+  function caseNotesSection(item) {
+    const notes = Array.isArray(item.notes) ? item.notes : [];
+    const section = el('section', { class: 'case-notes' });
+    section.append(
+      el(
+        'div',
+        { class: 'assistant-section-head' },
+        el('h3', { text: '案例笔记' }),
+        el('span', { class: 'muted small', text: '只在本机保存，不会发送给模型' })
+      )
+    );
+    const list = el('div', { class: 'notes-list' });
+    if (!notes.length) {
+      list.append(
+        el('p', {
+          class: 'muted small',
+          text: '还没有案例笔记。记下背景、判断或之后要跟进的事。'
+        })
+      );
+    }
+    for (const note of notes) list.append(caseNoteItem(item, note));
+    section.append(list);
+
+    const form = el('form', { class: 'note-form' });
+    const textarea = el('textarea', {
+      rows: '3',
+      maxlength: '2000',
+      placeholder: '写下这个案例的背景、判断或要跟进的事…'
+    });
+    const actions = el('div', { class: 'note-form-actions' });
+    actions.append(el('button', { class: 'btn btn-primary btn-sm', type: 'submit', text: '添加笔记' }));
+    form.append(textarea, actions);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const body = textarea.value.trim();
+      if (!body) {
+        toast('笔记不能为空', 'error');
+        return;
+      }
+      await run(async () => {
+        await api(`/api/cases/${encodeURIComponent(item.id)}/notes`, {
+          method: 'POST',
+          body: { body }
+        });
+        toast('案例笔记已添加');
+        renderCaseView(item.id);
+      });
+    });
+    section.append(form);
+    return section;
+  }
+
+  function caseNoteItem(item, note) {
+    const wrap = el('div', { class: 'note case-note' });
+    const head = el('div', { class: 'note-head' });
+    head.append(el('span', { text: fmtDate(note.created_at) }));
+    head.append(el('span', { class: 'spacer' }));
+    const edit = el('button', { class: 'link-btn', type: 'button', text: '编辑' });
+    const remove = el('button', { class: 'link-btn', type: 'button', text: '删除' });
+    head.append(edit, remove);
+    wrap.append(head);
+    wrap.append(el('div', { class: 'note-body case-note-body', text: note.body || '' }));
+
+    edit.addEventListener('click', () => {
+      clear(wrap);
+      const form = el('form', { class: 'note-form' });
+      const textarea = el('textarea', { rows: '3', maxlength: '2000' });
+      textarea.value = note.body || '';
+      const actions = el('div', { class: 'note-form-actions' });
+      const cancel = el('button', { class: 'btn btn-sm', type: 'button', text: '取消' });
+      const save = el('button', { class: 'btn btn-primary btn-sm', type: 'submit', text: '保存' });
+      cancel.addEventListener('click', () => renderCaseView(item.id));
+      actions.append(cancel, save);
+      form.append(textarea, actions);
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const value = textarea.value.trim();
+        if (!value) {
+          toast('笔记不能为空', 'error');
+          return;
+        }
+        await run(async () => {
+          await api(
+            `/api/cases/${encodeURIComponent(item.id)}/notes/${note.id}`,
+            { method: 'PATCH', body: { body: value } }
+          );
+          toast('案例笔记已更新');
+          renderCaseView(item.id);
+        });
+      });
+      wrap.append(form);
+      textarea.focus();
+    });
+
+    remove.addEventListener('click', async () => {
+      if (!window.confirm('删除这条案例笔记？')) return;
+      await run(async () => {
+        await api(`/api/cases/${encodeURIComponent(item.id)}/notes/${note.id}`, {
+          method: 'DELETE'
+        });
+        toast('案例笔记已删除');
+        renderCaseView(item.id);
+      });
+    });
+
+    return wrap;
+  }
+
   function caseArtifactSection(item) {
     const artifact = item.artifact || null;
     const content = artifact?.content || null;
@@ -1952,6 +2060,7 @@
     );
     content.append(el('p', { class: 'muted small', text: `共 ${entries.length} 条内容。` }));
     content.append(caseConclusionSection(item));
+    content.append(caseNotesSection(item));
     content.append(caseArtifactSection(item));
 
     if (!entries.length) {

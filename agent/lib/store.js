@@ -829,6 +829,7 @@ export function getCase(id) {
   return {
     ...caseRow(row),
     entries: rows.map((entry) => rowToEntry(entry)),
+    notes: listCaseNotes(id),
     artifact: getLatestCaseArtifact(id)
   };
 }
@@ -910,6 +911,79 @@ export function listEntryCases(entryId) {
         ORDER BY ca.updated_at DESC`
     )
     .all(String(entryId));
+}
+
+/* Case notes: user-authored context that stays local and never enters model prompts. */
+
+export function listCaseNotes(caseId) {
+  return getDb()
+    .prepare('SELECT * FROM case_notes WHERE case_id = ? ORDER BY created_at ASC, id ASC')
+    .all(String(caseId));
+}
+
+export function addCaseNote(caseId, body, actor = 'user') {
+  const text = String(body || '').trim();
+  if (!text) {
+    const err = new Error('笔记内容不能为空');
+    err.code = 'empty_note';
+    throw err;
+  }
+  const db = getDb();
+  if (!db.prepare('SELECT id FROM cases WHERE id = ?').get(String(caseId))) return null;
+  const now = nowIso();
+  const result = db
+    .prepare('INSERT INTO case_notes (case_id, body, created_at, updated_at) VALUES (?, ?, ?, ?)')
+    .run(String(caseId), truncate(text, 20000), now, now);
+  db.prepare('UPDATE cases SET updated_at = ? WHERE id = ?').run(now, String(caseId));
+  recordEvent({
+    type: 'case_note',
+    actor,
+    payload: { case_id: String(caseId), note_id: Number(result.lastInsertRowid) }
+  });
+  return db.prepare('SELECT * FROM case_notes WHERE id = ?').get(result.lastInsertRowid);
+}
+
+export function updateCaseNote(caseId, noteId, body, actor = 'user') {
+  const text = String(body || '').trim();
+  if (!text) {
+    const err = new Error('笔记内容不能为空');
+    err.code = 'empty_note';
+    throw err;
+  }
+  const db = getDb();
+  const note = db
+    .prepare('SELECT * FROM case_notes WHERE id = ? AND case_id = ?')
+    .get(Number(noteId), String(caseId));
+  if (!note) return null;
+  const now = nowIso();
+  db.prepare('UPDATE case_notes SET body = ?, updated_at = ? WHERE id = ?').run(
+    truncate(text, 20000),
+    now,
+    Number(noteId)
+  );
+  db.prepare('UPDATE cases SET updated_at = ? WHERE id = ?').run(now, String(caseId));
+  recordEvent({
+    type: 'case_note_edit',
+    actor,
+    payload: { case_id: String(caseId), note_id: Number(noteId) }
+  });
+  return db.prepare('SELECT * FROM case_notes WHERE id = ?').get(Number(noteId));
+}
+
+export function deleteCaseNote(caseId, noteId, actor = 'user') {
+  const db = getDb();
+  const note = db
+    .prepare('SELECT * FROM case_notes WHERE id = ? AND case_id = ?')
+    .get(Number(noteId), String(caseId));
+  if (!note) return false;
+  db.prepare('DELETE FROM case_notes WHERE id = ?').run(Number(noteId));
+  db.prepare('UPDATE cases SET updated_at = ? WHERE id = ?').run(nowIso(), String(caseId));
+  recordEvent({
+    type: 'case_note_delete',
+    actor,
+    payload: { case_id: String(caseId), note_id: Number(noteId) }
+  });
+  return true;
 }
 
 function caseArtifactRow(row) {
