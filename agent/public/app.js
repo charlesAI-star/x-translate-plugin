@@ -1166,6 +1166,66 @@
         })
       );
     }
+    const hiddenItems = Array.isArray(ideas.hidden_items) ? ideas.hidden_items : [];
+    if (hiddenItems.length) {
+      const block = el('div', { class: 'idea-followup-group idea-hidden-group' });
+      block.append(
+        el(
+          'h4',
+          {},
+          el('span', { text: '已暂缓 / 归档' }),
+          el('span', { class: 'muted small', text: String(ideas.counts?.hidden || hiddenItems.length) })
+        )
+      );
+      const list = el('div', { class: 'task-brief-list' });
+      for (const item of hiddenItems) {
+        const row = el('div', { class: 'task-brief-item task-brief-item-row' });
+        const until = item.paused === 'snoozed' && item.snoozed_until
+          ? new Date(item.snoozed_until).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+          : '';
+        row.append(
+          el(
+            'button',
+            {
+              class: 'task-brief-open',
+              type: 'button',
+              onclick: () => openEntry(item.entry_id)
+            },
+            el('span', { class: 'task-brief-title', text: item.title }),
+            el('span', {
+              class: 'task-brief-meta muted small',
+              text: item.paused === 'archived' ? '已归档' : `暂缓到 ${until || '稍后'}`
+            })
+          )
+        );
+        const restoreBtn = el('button', {
+          class: 'task-done-btn',
+          type: 'button',
+          title: '恢复跟进',
+          'aria-label': `恢复跟进：${item.title}`,
+          text: '恢复'
+        });
+        restoreBtn.onclick = async () => {
+          const updated = await setIdeaFollowUpAction(item.entry_id, 'restore', restoreBtn);
+          if (updated) {
+            toast('已恢复跟进');
+            renderAssistantView();
+          }
+        };
+        row.append(restoreBtn);
+        list.append(row);
+      }
+      block.append(list);
+      if ((ideas.counts?.hidden || 0) > hiddenItems.length) {
+        block.append(
+          el('p', {
+            class: 'muted small',
+            text: `还有 ${ideas.counts.hidden - hiddenItems.length} 个未展示`
+          })
+        );
+      }
+      section.append(block);
+    }
     return section;
   }
 
@@ -1380,7 +1440,9 @@
     if (taskBrief?.day?.counts?.total) content.append(taskBriefSection(taskBrief));
 
     const ideas = data.ideas;
-    if (ideas?.counts?.actionable || ideas?.counts?.validating) content.append(ideaFollowUpSection(ideas));
+    if (ideas?.counts?.actionable || ideas?.counts?.validating || ideas?.counts?.hidden) {
+      content.append(ideaFollowUpSection(ideas));
+    }
 
     const health = data.health;
     if (health?.week?.metrics?.length) content.append(healthTrendsSection(health));

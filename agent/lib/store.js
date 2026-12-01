@@ -437,12 +437,21 @@ export function getIdeaFollowUps() {
   const now = new Date().toISOString();
   const groups = IDEA_STAGE_ORDER.map(([stage, label]) => ({ stage, label, count: 0, items: [] }));
   const byStage = new Map(groups.map((group) => [group.stage, group]));
+  const hiddenItems = [];
   let hidden = 0;
   for (const row of rows) {
     const analysis = parseJson(row.analysis_json, {});
     const followUp = analysis.follow_up && typeof analysis.follow_up === 'object' ? analysis.follow_up : {};
     if (followUp.archived || (followUp.snoozed_until && followUp.snoozed_until > now)) {
       hidden += 1;
+      if (hiddenItems.length < 8) {
+        hiddenItems.push({
+          entry_id: row.id,
+          title: truncate(row.title || '未命名想法', 160),
+          paused: followUp.archived ? 'archived' : 'snoozed',
+          snoozed_until: followUp.snoozed_until || null
+        });
+      }
       continue;
     }
     const stage = byStage.has(analysis.stage) ? analysis.stage : 'seed';
@@ -481,6 +490,7 @@ export function getIdeaFollowUps() {
   return {
     counts,
     groups,
+    hidden_items: hiddenItems,
     summary
   };
 }
