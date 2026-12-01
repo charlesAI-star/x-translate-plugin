@@ -91,7 +91,15 @@ function sendJson(res, status, data) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.statusCode = status;
-  res.end(JSON.stringify(data));
+  let body = Buffer.from(JSON.stringify(data));
+  // 远程访问时 JSON 也要经过隧道；较大的响应先压缩可以减少上行传输时间。
+  if (body.length >= 1024 && res.acceptsGzip) {
+    body = gzipSync(body, { level: 6 });
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+  }
+  res.setHeader('Content-Length', body.length);
+  res.end(body);
 }
 
 function sendError(res, status, code, message) {
@@ -1003,6 +1011,7 @@ async function route(req, res) {
 async function handler(req, res) {
   const started = Date.now();
   let pathname = '/';
+  res.acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
   try {
     const url = new URL(req.url, 'http://localhost');
     pathname = url.pathname;

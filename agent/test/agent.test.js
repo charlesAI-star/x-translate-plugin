@@ -289,6 +289,13 @@ test('bootstrap returns session, status, categories and entries in one request',
   assert.equal(anonymous.data.session.authenticated, false);
   assert.equal(anonymous.data.status, undefined);
   assert.equal(anonymous.data.entries, undefined);
+
+  const gzipped = await fetch(`${base}/api/bootstrap?entries=1&limit=5`, {
+    headers: { Authorization: 'Bearer test-token', 'Accept-Encoding': 'gzip' }
+  });
+  assert.equal(gzipped.status, 200);
+  assert.equal(gzipped.headers.get('content-encoding'), 'gzip');
+  assert.equal((await gzipped.json()).session.authenticated, true);
 });
 
 test('serves the public capture page and its assets', async () => {
