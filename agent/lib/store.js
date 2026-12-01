@@ -978,6 +978,42 @@ export function upgradeEntryMode(id, mode) {
   return true;
 }
 
+export function reassignEntry(id, agentId, { actor = 'user' } = {}) {
+  const db = getDb();
+  const entry = getEntry(id);
+  if (!entry) {
+    const err = new Error('条目不存在');
+    err.code = 'not_found';
+    throw err;
+  }
+  if (entry.deleted_at) {
+    const err = new Error('条目在回收站中，无法改派');
+    err.code = 'deleted';
+    throw err;
+  }
+  const from = entry.agent_id || 'knowledge';
+  const to = String(agentId || '').trim();
+  if (from === to) return { entry, changed: false };
+  const mode = entry.processing_mode === 'save' ? 'full' : entry.processing_mode || 'full';
+  const now = nowIso();
+  tx(() => {
+    db.prepare(`
+      UPDATE entries SET
+        agent_id = ?, category_l1 = 'inbox', category_l2 = NULL, category_source = 'auto',
+        category_updated_at = NULL, tags_json = '[]', analysis_json = NULL, summary = '',
+        status = 'pending', processing_mode = ?, error = NULL, updated_at = ?
+      WHERE id = ?
+    `).run(to, mode, now, String(id));
+    recordEvent({
+      entryId: String(id),
+      type: 'reassign',
+      actor,
+      payload: { from, to, mode }
+    });
+  });
+  return { entry: getEntry(id), changed: true };
+}
+
 export function prepareEntryForRetry(id, mode) {
   const entry = getEntry(id);
   if (!entry || entry.deleted_at || entry.status === 'processing') return false;

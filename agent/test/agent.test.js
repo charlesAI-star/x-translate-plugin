@@ -1127,6 +1127,121 @@ test('assistant overview aggregates inbox, cases and recent runs', async () => {
   await api(`/api/cases/${caseId}`, { method: 'DELETE' });
 });
 
+test('entries can be reassigned to another expert and reprocessed', async () => {
+  await api('/ingest', {
+    method: 'POST',
+    body: capture('x:tweet:reassign-1', '如果个人助理按专家拆分，会怎样？', 'save')
+  });
+  const entryPath = `/api/entries/${encodeURIComponent('x:tweet:reassign-1')}`;
+
+  const reassigned = await api(entryPath, { method: 'PATCH', body: { agent_id: 'idea' } });
+  assert.equal(reassigned.status, 200);
+  assert.equal(reassigned.data.entry.agent_id, 'idea');
+  assert.ok(['pending', 'processing'].includes(reassigned.data.entry.status));
+  const analyzed = await waitStatus('x:tweet:reassign-1', ['ready']);
+  assert.equal(analyzed.agent_id, 'idea');
+  assert.equal(analyzed.category_l1, 'inbox');
+  assert.equal(analyzed.analysis.stage, 'exploring');
+  const runs = await api('/api/runs?entry_id=' + encodeURIComponent('x:tweet:reassign-1'));
+  assert.ok(runs.data.items.some((run) => run.task === 'idea' && run.status === 'done'));
+
+  const toHealth = await api(entryPath, { method: 'PATCH', body: { agent_id: 'health' } });
+  assert.equal(toHealth.status, 200);
+  assert.equal(toHealth.data.entry.agent_id, 'health');
+  // 健康助手在本地同步处理，响应返回时可能已经完成。
+  assert.ok(['pending', 'processing', 'ready'].includes(toHealth.data.entry.status));
+  const health = await waitStatus('x:tweet:reassign-1', ['ready']);
+  assert.equal(health.agent_id, 'health');
+  assert.equal(health.analysis.local_only, true);
+  assert.deepEqual(health.analysis.metrics, []);
+
+  const same = await api(entryPath, { method: 'PATCH', body: { agent_id: 'health' } });
+  assert.equal(same.status, 200);
+  assert.equal(same.data.entry.status, 'ready');
+  const unknown = await api(entryPath, { method: 'PATCH', body: { agent_id: 'nope' } });
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.data.error.code, 'unknown_agent');
+  const disabled = await api(entryPath, { method: 'PATCH', body: { agent_id: 'task' } });
+  getDb().prepare('UPDATE agents SET enabled = 0 WHERE id = ?').run('task');
+  try {
+    const blocked = await api(entryPath, { method: 'PATCH', body: { agent_id: 'task' } });
+    assert.equal(blocked.status, 400);
+    assert.equal(blocked.data.error.code, 'agent_disabled');
+  } finally {
+    getDb().prepare('UPDATE agents SET enabled = 1 WHERE id = ?').run('task');
+  }
+  assert.equal(disabled.status, 200);
+  assert.equal(disabled.data.entry.agent_id, 'task');
+  await waitStatus('x:tweet:reassign-1', ['ready']);
+
+  await purgeEntry('x:tweet:reassign-1');
+});
+
+test('auto routing picks an expert from local rules', async () => {
+  const health = await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture('x:tweet:auto-health-1', '昨晚睡眠 7.5 小时，跑步 30 分钟。', 'full'),
+      agentId: 'auto'
+    }
+  });
+  assert.equal(health.status, 202);
+  assert.equal(health.data.agentId, 'health');
+  assert.match(health.data.message, /健康助手/);
+  assert.equal(health.data.route.reason, 'health_metrics');
+  const healthEntry = await waitStatus('x:tweet:auto-health-1', ['ready']);
+  assert.equal(healthEntry.agent_id, 'health');
+
+  const task = await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture('x:tweet:auto-task-1', '明天之前完成部署，记得补测试。', 'full'),
+      agentId: 'auto'
+    }
+  });
+  assert.equal(task.status, 202);
+  assert.equal(task.data.agentId, 'task');
+  assert.equal(task.data.route.reason, 'task_action');
+  assert.match(task.data.message, /任务回顾管家/);
+  const taskEntry = await waitStatus('x:tweet:auto-task-1', ['ready']);
+  assert.equal(taskEntry.agent_id, 'task');
+
+  const idea = await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture('x:tweet:auto-idea-1', '我在想个人助理是否应该按专家拆分，这是一个值得验证的方向。', 'full'),
+      agentId: 'auto'
+    }
+  });
+  assert.equal(idea.status, 202);
+  assert.equal(idea.data.agentId, 'idea');
+  assert.equal(idea.data.route.reason, 'idea_reflection');
+  await waitStatus('x:tweet:auto-idea-1', ['ready']);
+
+  const knowledge = await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture('x:tweet:auto-knowledge-1', '前端性能优化的三个常见误区。', 'full'),
+      agentId: 'auto'
+    }
+  });
+  assert.equal(knowledge.status, 202);
+  assert.equal(knowledge.data.agentId, 'knowledge');
+  assert.equal(knowledge.data.route.reason, 'default_knowledge');
+  await waitStatus('x:tweet:auto-knowledge-1', ['ready']);
+
+  const routeEvent = getDb()
+    .prepare("SELECT payload_json FROM events WHERE entry_id = ? AND type = 'route'")
+    .get('x:tweet:auto-health-1');
+  assert.ok(routeEvent);
+  assert.equal(JSON.parse(routeEvent.payload_json).agent_id, 'health');
+
+  await purgeEntry('x:tweet:auto-health-1');
+  await purgeEntry('x:tweet:auto-task-1');
+  await purgeEntry('x:tweet:auto-idea-1');
+  await purgeEntry('x:tweet:auto-knowledge-1');
+});
+
 test('re-sending the same id upgrades a saved entry', async () => {
   const result = await api('/ingest', {
     method: 'POST',

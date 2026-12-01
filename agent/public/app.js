@@ -1842,6 +1842,7 @@
     }
     body.append(actions);
 
+    if (!entry.deleted_at) body.append(agentEditor(entry));
     if (!entry.deleted_at && isKnowledge) body.append(categoryEditor(entry));
 
     if (isIdea && entry.analysis?.refined_statement) {
@@ -2097,6 +2098,56 @@
     row.append(l1Select, l2Select, save);
     section.append(row);
     section.append(el('p', { class: 'muted small', text: '手动修改后，每周全量整理仍可能重新分类，并会在周报中标注。' }));
+    return section;
+  }
+
+  function agentEditor(entry) {
+    const section = el('section', { class: 'detail-section agent-editor' });
+    const head = el('div', { class: 'expert-block-head' });
+    head.append(el('h4', { text: '负责专家' }));
+    head.append(badge(agentName(entry.agent_id || KNOWLEDGE_AGENT), 'agent'));
+    section.append(head);
+
+    const current = entry.agent_id || KNOWLEDGE_AGENT;
+    const row = el('div', { class: 'category-editor' });
+    const select = el('select', { class: 'select', 'aria-label': '负责专家' });
+    for (const agent of state.agents.filter((item) => item.enabled)) {
+      select.append(el('option', { value: agent.id, text: agent.name }));
+    }
+    select.value = current;
+    const button = el('button', {
+      class: 'btn btn-sm',
+      type: 'button',
+      text: '改派并重新整理',
+      onclick: async () => {
+        if (select.value === current) {
+          toast('已经由这个专家负责');
+          return;
+        }
+        button.disabled = true;
+        await run(async () => {
+          const data = await api(`/api/entries/${encodeURIComponent(entry.id)}`, {
+            method: 'PATCH',
+            body: { agent_id: select.value }
+          });
+          state.entry = data.entry;
+          state.listDirty = true;
+          toast(`已改派给${agentName(select.value)}`);
+          await Promise.all([refreshStatus(), refreshCategories()]);
+          renderEntryDetail();
+          pollEntry(entry.id);
+        });
+        button.disabled = false;
+      }
+    });
+    row.append(select, button);
+    section.append(row);
+    section.append(
+      el('p', {
+        class: 'muted small',
+        text: '改派会清空当前专家的整理结果，并把原文重新交给新专家处理。'
+      })
+    );
     return section;
   }
 
