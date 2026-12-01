@@ -1471,6 +1471,10 @@ test('assistant weekly review aggregates local activity without calling the mode
   const ideaId = 'x:tweet:assistant-review-idea-1';
   const healthId = 'x:tweet:assistant-review-health-1';
   let caseId = null;
+  setMockHandler(({ task, prompt }) => {
+    if (task !== 'idea') return defaultMockHandler({ task, prompt });
+    return { ...defaultMockHandler({ task, prompt }), stage: 'actionable' };
+  });
   try {
     await api('/ingest', {
       method: 'POST',
@@ -1547,7 +1551,7 @@ test('assistant weekly review aggregates local activity without calling the mode
     assert.match(markdown, /完成任务回顾管家 v0/);
     assert.match(markdown, /## 新想法/);
     assert.match(markdown, /想法梳理标题/);
-    assert.match(markdown, /发散中/);
+    assert.match(markdown, /可以行动/);
     assert.match(markdown, /## 案例变化/);
     assert.match(markdown, /每周回顾案例标记/);
     assert.match(markdown, /## 健康趋势/);
@@ -1590,7 +1594,30 @@ test('assistant weekly review aggregates local activity without calling the mode
       compared.data.review.compare.tasks_completed,
       review.compare.tasks_completed - 1
     );
+
+    // 下周建议：逾期行动项、可行动想法和停滞案例都在本地汇总。
+    const overdue = await api(`/api/entries/${encodeURIComponent(taskId)}/tasks/1/update`, {
+      method: 'POST',
+      body: { due: dateOffset(-1) }
+    });
+    assert.equal(overdue.status, 200);
+    getDb()
+      .prepare('UPDATE cases SET updated_at = ? WHERE id = ?')
+      .run(new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString(), caseId);
+    const followUpReview = await api('/api/assistant/review');
+    const nextReview = followUpReview.data.review;
+    assert.ok(nextReview.followups.tasks_overdue >= 1);
+    assert.ok(nextReview.followups.ideas_actionable >= 1);
+    assert.ok(nextReview.followups.cases_stale >= 1);
+    assert.ok(nextReview.next_steps.some((step) => step.includes('逾期')));
+    assert.match(followUpReview.data.markdown, /## 下周建议/);
+    assert.match(followUpReview.data.markdown, /已逾期的行动项/);
+    assert.match(followUpReview.data.markdown, /可以行动/);
+    assert.match(followUpReview.data.markdown, /没有更新/);
+    const followUpOverview = await api('/api/assistant');
+    assert.ok(followUpOverview.data.counts.casesStale >= 1);
   } finally {
+    setMockHandler(defaultMockHandler);
     await purgeEntry('x:tweet:assistant-review-task-prev-1');
     if (caseId) await api(`/api/cases/${caseId}`, { method: 'DELETE' });
     await purgeEntry(taskId);

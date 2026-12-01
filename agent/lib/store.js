@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getDb, tx } from './db.js';
 import { capturesDir, uploadsDir } from './config.js';
 import { formatDateLocal, nowIso, parseJson, randomKey, safeFileId, truncate } from './util.js';
+import { buildReviewNextSteps } from './assistant-followups.js';
 
 const ENTRY_FROM = `
   FROM entries e
@@ -759,6 +760,7 @@ export function getAssistantOverview() {
       pending: inbox.counts.total,
       cases: cases.length,
       casesEmpty: cases.filter((item) => item.entry_count === 0).length,
+      casesStale: cases.filter((item) => item.updated_at < since).length,
       today: Number(todayCount),
       runs7d: Number(runs7d),
       failed: stats.byStatus.failed || 0
@@ -785,8 +787,11 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
   const until = now.toISOString();
 
   // 完成的任务：与任务简报使用相同的去重键，只保留窗口内勾选完成的行动项。
+  // 同时汇总未完成行动项，供下周建议判断逾期数量。
   const completedByKey = new Map();
   const previousCompletedByKey = new Map();
+  const openByKey = new Map();
+  const today = formatDateLocal(now.toISOString());
   const taskRows = db
     .prepare(
       `SELECT id, title, analysis_json
@@ -799,7 +804,14 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
     const analysis = parseJson(row.analysis_json, {});
     for (const raw of Array.isArray(analysis.tasks) ? analysis.tasks : []) {
       const title = truncate(String(raw?.title || '').trim(), 160);
-      if (!title || !raw?.done || !raw?.done_at) continue;
+      if (!title) continue;
+      const due = normalizeTaskDue(raw?.due);
+      if (!raw?.done) {
+        const openKey = taskDoneKey(raw);
+        if (!openByKey.has(openKey)) openByKey.set(openKey, { entry_id: row.id, title, due });
+        continue;
+      }
+      if (!raw?.done_at) continue;
       const doneAt = String(raw.done_at);
       if (doneAt < previousSince) continue;
       const key = taskDoneKey(raw);
@@ -814,7 +826,7 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
         entry_id: row.id,
         entry_title: row.title || '',
         title,
-        due: normalizeTaskDue(raw?.due),
+        due,
         priority: ['high', 'medium', 'low'].includes(raw?.priority) ? raw.priority : 'medium',
         done_at: doneAt
       });
@@ -823,6 +835,9 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
   const completed = [...completedByKey.values()].sort((a, b) =>
     String(b.done_at).localeCompare(String(a.done_at))
   );
+  const tasksOverdue = [...openByKey.values()].filter(
+    (item) => item.due && item.due < today
+  ).length;
 
   const ideaRows = db
     .prepare(
@@ -887,6 +902,17 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
         .join('，')}。`
     : `近 ${healthPeriod.days} 天还没有可统计的健康记录。`;
 
+  const ideaFollowUps = getIdeaFollowUps();
+  const staleSince = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const staleCases = db
+    .prepare("SELECT COUNT(*) AS c FROM cases WHERE status = 'open' AND updated_at < ?")
+    .get(staleSince).c;
+  const followups = {
+    tasks_overdue: tasksOverdue,
+    ideas_actionable: Number(ideaFollowUps.counts?.actionable || 0),
+    cases_stale: Number(staleCases)
+  };
+
   return {
     local_only: true,
     days: windowDays,
@@ -916,6 +942,8 @@ export function getAssistantReview({ days = 7, now = new Date() } = {}) {
       ideas: ideas.length - previousIdeaCount,
       cases_updated: Number(caseUpdated) - Number(previousCaseUpdated)
     },
+    followups,
+    next_steps: buildReviewNextSteps(followups),
     runs: { count: Number(runCount), failed: Number(failedRuns) }
   };
 }
