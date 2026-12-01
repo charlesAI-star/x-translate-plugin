@@ -1885,6 +1885,13 @@ button.run-trace-button:hover {
   gap: 6px;
 }
 
+.proposal-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
 .run-changes {
   display: flex;
   flex-direction: column;

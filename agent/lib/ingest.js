@@ -5,15 +5,17 @@ import { validateCapture } from './capture-schema.js';
 import {
   attachUploads,
   createEntryFromCapture,
+  createProposal,
   getAgent,
   listAgents,
+  listProposals,
   prepareEntryForRetry,
   recordEvent,
   upgradeEntryMode
 } from './store.js';
 import { routeCapture } from './router.js';
 import { enqueue } from './worker.js';
-import { atomicWrite, formatDateLocal, nowIso, safeFileId } from './util.js';
+import { atomicWrite, formatDateLocal, nowIso, randomKey, safeFileId } from './util.js';
 import { syncEntryMarkdown } from './markdown.js';
 
 export function captureFilePath(capture) {
@@ -27,8 +29,9 @@ function modeMessage(mode) {
   return '已加入知识库，正在整理分析';
 }
 
-function autoMessage(mode, agent) {
-  return mode === 'save' ? `已保存到${agent.name}` : `已交给${agent.name}，正在整理分析`;
+function autoMessage(mode, agent, ambiguous = false) {
+  if (mode === 'save') return `已保存到${agent.name}`;
+  return ambiguous ? `已按建议交给${agent.name}，请到收件箱确认` : `已交给${agent.name}，正在整理分析`;
 }
 
 function recordAutoRoute(entryId, route, agentId) {
@@ -38,6 +41,31 @@ function recordAutoRoute(entryId, route, agentId) {
     type: 'route',
     actor: 'agent',
     payload: { requested: 'auto', agent_id: agentId, reason: route.reason, signals: route.signals }
+  });
+}
+
+function recordRouteChoice(entryId, route, capture, mode) {
+  if (mode === 'save' || !route?.ambiguous || (route.candidates?.length || 0) < 2) return null;
+  const pending = listProposals({ status: 'pending' }).find(
+    (item) => item.type === 'route_choice' && item.payload?.entry_id === String(entryId)
+  );
+  if (pending) return pending;
+  const fallbackTitle = String(capture.content?.title || capture.content?.text || '').replace(/\s+/g, ' ').slice(0, 120);
+  return createProposal({
+    id: randomKey('route'),
+    type: 'route_choice',
+    payload: {
+      entry_id: String(entryId),
+      title: fallbackTitle || '这条内容',
+      suggested_agent: route.agentId,
+      candidates: route.candidates.map((item) => ({
+        agent_id: item.agentId,
+        score: item.score,
+        reason: item.reason,
+        signals: item.signals
+      })),
+      reason: '路由得分相同，需要你选择负责专家。'
+    }
   });
 }
 
@@ -108,6 +136,7 @@ export function ingestCapture(raw) {
       createEntryFromCapture(capture, mode, agentId);
       attachUploads(capture.id, uploadIdsFromCapture(capture));
       recordAutoRoute(capture.id, route, agentId);
+      recordRouteChoice(capture.id, route, capture, mode);
       if (mode === 'save') syncSavedEntry(capture.id);
       else enqueue(capture.id);
       return duplicateResult(capture.id, mode, true, agentId);
@@ -170,6 +199,7 @@ export function ingestCapture(raw) {
       createEntryFromCapture(capture, mode, agentId);
       attachUploads(capture.id, uploadIdsFromCapture(capture));
       recordAutoRoute(capture.id, route, agentId);
+      recordRouteChoice(capture.id, route, capture, mode);
     }
   });
 
@@ -182,7 +212,7 @@ export function ingestCapture(raw) {
     agentId,
     status: mode === 'save' ? 'saved' : 'queued',
     processingMode: mode,
-    message: route ? autoMessage(mode, agent) : modeMessage(mode),
-    ...(route ? { route: { reason: route.reason, signals: route.signals } } : {})
+    message: route ? autoMessage(mode, agent, route.ambiguous) : modeMessage(mode),
+    ...(route ? { route: { reason: route.reason, signals: route.signals, ambiguous: Boolean(route.ambiguous) } } : {})
   };
 }

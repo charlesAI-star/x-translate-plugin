@@ -292,7 +292,7 @@
 | `message` | string | 否 | 展示给用户的简短消息 |
 | `processingMode` | string | 否 | 接收端实际采用的模式，便于扩展确认 |
 | `agentId` | string | 否 | 接收端实际采用的专家，便于扩展确认 |
-| `route` | object | 否 | `auto` 路由时返回 `{ reason, signals }`，说明本地选择专家的依据 |
+| `route` | object | 否 | `auto` 路由时返回 `{ reason, signals, ambiguous }`，说明本地选择专家的依据；`ambiguous` 表示最高分并列、接收端会请用户确认 |
 
 扩展会把 `category` / `message` 拼到 toast 里；没有也能正常工作。
 

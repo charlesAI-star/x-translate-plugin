@@ -845,7 +845,7 @@
             'div',
             {},
             el('h2', { text: '待审批' }),
-            el('p', { text: '一级分类调整等高风险操作需要你确认后才会执行。' })
+            el('p', { text: '分类调整、路由确认等需要你决定的操作会先出现在这里。' })
           )
         )
       );
@@ -3235,33 +3235,64 @@
 
   function proposalCard(proposal) {
     const payload = proposal.payload || {};
+    const isRouteChoice = proposal.type === 'route_choice';
     const card = el('div', { class: 'proposal' });
     const head = el('div', { class: 'proposal-head' });
+    const badgeLabel = isRouteChoice
+      ? '确认负责专家'
+      : proposal.type === 'l1_create'
+        ? '新建一级分类'
+        : '归档一级分类';
+    head.append(badge(badgeLabel, isRouteChoice ? 'agent' : proposal.type === 'l1_create' ? 'cat' : 'manual'));
     head.append(
-      badge(proposal.type === 'l1_create' ? '新建一级分类' : '归档一级分类', proposal.type === 'l1_create' ? 'cat' : 'manual')
+      el('strong', {
+        text: isRouteChoice ? payload.title || '选择负责专家' : payload.name || payload.key || '未命名'
+      })
     );
-    head.append(el('strong', { text: payload.name || payload.key || '未命名' }));
     card.append(head);
-    if (payload.description) card.append(el('p', { text: payload.description }));
-    if (proposal.type === 'l1_archive') {
-      card.append(el('p', { text: `迁移到：${payload.target_name || payload.target_key || '—'}` }));
-    }
-    card.append(el('p', { text: payload.reason || '' }));
-    if (proposal.status === 'pending') {
-      const actions = el('div', { class: 'proposal-actions' });
-      actions.append(
-        el('button', {
-          class: 'btn btn-primary btn-sm',
-          type: 'button',
-          text: '批准',
-          onclick: () => resolveProposal(proposal.id, 'approve')
+    if (isRouteChoice) {
+      card.append(
+        el('p', {
+          class: 'muted small',
+          text: `当前建议：${agentName(payload.suggested_agent)}。路由有多个同分候选，请选择负责专家。`
         })
       );
+      const choices = el('div', { class: 'proposal-candidates' });
+      for (const candidate of payload.candidates || []) {
+        choices.append(
+          el('button', {
+            class: `btn btn-sm${candidate.agent_id === payload.suggested_agent ? ' btn-primary' : ''}`,
+            type: 'button',
+            text: `交给${agentName(candidate.agent_id)}`,
+            onclick: () => chooseRouteProposal(proposal.id, candidate.agent_id)
+          })
+        );
+      }
+      card.append(choices);
+    } else {
+      if (payload.description) card.append(el('p', { text: payload.description }));
+      if (proposal.type === 'l1_archive') {
+        card.append(el('p', { text: `迁移到：${payload.target_name || payload.target_key || '—'}` }));
+      }
+      card.append(el('p', { text: payload.reason || '' }));
+    }
+    if (proposal.status === 'pending') {
+      const actions = el('div', { class: 'proposal-actions' });
+      if (!isRouteChoice) {
+        actions.append(
+          el('button', {
+            class: 'btn btn-primary btn-sm',
+            type: 'button',
+            text: '批准',
+            onclick: () => resolveProposal(proposal.id, 'approve')
+          })
+        );
+      }
       actions.append(
         el('button', {
           class: 'btn btn-sm',
           type: 'button',
-          text: '拒绝',
+          text: isRouteChoice ? '保留当前专家' : '拒绝',
           onclick: () => resolveProposal(proposal.id, 'reject')
         })
       );
@@ -3270,6 +3301,19 @@
       card.append(badge(proposal.status === 'approved' ? '已批准' : '已拒绝', 'mode'));
     }
     return card;
+  }
+
+  async function chooseRouteProposal(id, agentId) {
+    if (!window.confirm(`改派给${agentName(agentId)}并重新整理？`)) return;
+    await run(async () => {
+      await api(`/api/proposals/${encodeURIComponent(id)}/choose`, {
+        method: 'POST',
+        body: { agent_id: agentId }
+      });
+      toast(`已改派给${agentName(agentId)}`);
+      await refreshStatus();
+      if (state.view === 'inbox') renderInboxView();
+    });
   }
 
   async function resolveProposal(id, action) {
