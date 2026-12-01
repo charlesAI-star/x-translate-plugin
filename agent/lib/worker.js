@@ -2,6 +2,8 @@ import { loadConfig } from './config.js';
 import { getDb } from './db.js';
 import { llmJson } from './llm.js';
 import {
+  CLASSIFY_PROMPT_VERSION,
+  PROMPT_VERSION,
   CLASSIFY_SCHEMA,
   SINGLE_SCHEMA,
   SYSTEM_PROMPT,
@@ -12,14 +14,17 @@ import {
   applyEntryAnalysis,
   applyEntryClassification,
   buildCategoryTree,
+  createAgentRun,
+  finishAgentRun,
   getEntry,
+  markInterruptedAgentRuns,
   resetStaleProcessing,
   setEntryFailed,
   setEntryProcessing,
   setEntrySaved
 } from './store.js';
 import { syncEntryMarkdown } from './markdown.js';
-import { sleep } from './util.js';
+import { sleep, truncate } from './util.js';
 
 const queue = [];
 const queued = new Set();
@@ -72,23 +77,49 @@ function failIfStillProcessing(id, message) {
   setEntryFailed(id, message);
 }
 
+function runInputSummary(entry) {
+  const text = String(entry.content?.text || '').replace(/\s+/g, ' ').trim();
+  return truncate(entry.title || text, 120);
+}
+
 async function analyzeEntry(id) {
   const entry = getEntry(id);
   if (!entry || entry.deleted_at || entry.status !== 'pending') return;
 
   const mode = entry.processing_mode || 'full';
+  const config = loadConfig();
+  const startedAt = Date.now();
+  const run = createAgentRun({
+    entryId: id,
+    agentId: 'knowledge',
+    task: mode,
+    inputSummary: runInputSummary(entry),
+    model: mode === 'save' ? '' : config.llm.model,
+    promptVersion: mode === 'save' ? '' : mode === 'classify' ? CLASSIFY_PROMPT_VERSION : PROMPT_VERSION
+  });
+  const finish = (status, extra = {}) =>
+    finishAgentRun(run.id, { status, durationMs: Date.now() - startedAt, ...extra });
+
   if (mode === 'save') {
-    setEntrySaved(id);
     try {
-      syncEntryMarkdown(id);
+      setEntrySaved(id);
+      try {
+        syncEntryMarkdown(id);
+      } catch (err) {
+        console.error(`[worker] Markdown 导出失败 ${id}: ${err.message}`);
+      }
+      finish('done', { output: { mode: 'save' } });
     } catch (err) {
-      console.error(`[worker] Markdown 导出失败 ${id}: ${err.message}`);
+      finish('failed', { error: err.message || '保存失败' });
+      throw err;
     }
     return;
   }
 
-  if (!setEntryProcessing(id)) return;
-  const config = loadConfig();
+  if (!setEntryProcessing(id)) {
+    finish('cancelled', { error: '条目状态已变化，未开始处理' });
+    return;
+  }
   const controller = new AbortController();
   currentController = controller;
   const attempts = Math.max(1, Number(config.llm.retries || 0) + 1);
@@ -110,15 +141,31 @@ async function analyzeEntry(id) {
           timeoutMs: config.llm.timeoutMs,
           signal: controller.signal
         });
-        if (controller.signal.aborted) return;
-        const fresh = getEntry(id);
-        if (!fresh || fresh.deleted_at) return;
-        if (fresh.status !== 'processing') return;
-        if (mode === 'classify') {
-          applyEntryClassification(id, result);
-        } else {
-          applyEntryAnalysis(id, result);
+        if (controller.signal.aborted) {
+          finish('cancelled', { error: '已取消' });
+          return;
         }
+        const fresh = getEntry(id);
+        if (!fresh || fresh.deleted_at || fresh.status !== 'processing') {
+          finish('cancelled', { error: '条目已删除或状态已变化' });
+          return;
+        }
+        const applied = mode === 'classify'
+          ? applyEntryClassification(id, result)
+          : applyEntryAnalysis(id, result);
+        if (!applied) {
+          finish('cancelled', { error: '条目已删除或状态已变化' });
+          return;
+        }
+        finish('done', {
+          output: {
+            title: result.title || '',
+            category_l1: result.category_l1 || '',
+            category_l2: result.category_l2 || '',
+            tags: Array.isArray(result.tags) ? result.tags.slice(0, 8) : [],
+            confidence: result.confidence ?? null
+          }
+        });
         try {
           syncEntryMarkdown(id);
         } catch (err) {
@@ -127,6 +174,7 @@ async function analyzeEntry(id) {
         return;
       } catch (err) {
         if (controller.signal.aborted || err.code === 'cancelled') {
+          finish('cancelled', { error: '已取消' });
           console.log(`[worker] ${id} 已取消`);
           return;
         }
@@ -137,7 +185,11 @@ async function analyzeEntry(id) {
       }
     }
     failIfStillProcessing(id, lastError?.message || '分析失败');
+    finish('failed', { error: lastError?.message || '分析失败' });
     console.error(`[worker] ${mode} 失败 ${id}: ${lastError?.message || 'unknown'}`);
+  } catch (err) {
+    finish('failed', { error: err.message || '分析异常' });
+    throw err;
   } finally {
     if (currentController === controller) currentController = null;
   }
@@ -165,6 +217,7 @@ async function pump() {
 }
 
 export function startWorker() {
+  markInterruptedAgentRuns();
   resetStaleProcessing();
   const rows = getDb().prepare("SELECT id FROM entries WHERE status = 'pending' AND deleted_at IS NULL").all();
   for (const row of rows) enqueue(row.id);

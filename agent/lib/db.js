@@ -144,6 +144,38 @@ CREATE TABLE IF NOT EXISTS category_summaries (
   run_id TEXT
 );
 
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  scope_json TEXT NOT NULL DEFAULT '{}',
+  input_schema_json TEXT NOT NULL DEFAULT '{}',
+  output_schema_json TEXT NOT NULL DEFAULT '{}',
+  escalation_json TEXT NOT NULL DEFAULT '{}',
+  prompt_version TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_runs (
+  id TEXT PRIMARY KEY,
+  entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL,
+  task TEXT NOT NULL,
+  status TEXT NOT NULL,
+  input_summary TEXT,
+  output_json TEXT,
+  error TEXT,
+  model TEXT,
+  prompt_version TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  duration_ms INTEGER
+);
+
 CREATE INDEX IF NOT EXISTS idx_entries_status ON entries(status);
 CREATE INDEX IF NOT EXISTS idx_entries_category ON entries(category_l1, category_l2);
 CREATE INDEX IF NOT EXISTS idx_entries_deleted ON entries(deleted_at);
@@ -154,7 +186,89 @@ CREATE INDEX IF NOT EXISTS idx_events_entry ON events(entry_id);
 CREATE INDEX IF NOT EXISTS idx_categories_parent ON categories(parent_key);
 CREATE INDEX IF NOT EXISTS idx_weekly_week ON weekly_runs(week_key);
 CREATE INDEX IF NOT EXISTS idx_proposals_status ON proposals(status);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_entry ON agent_runs(entry_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_agent ON agent_runs(agent_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_status ON agent_runs(status);
 `;
+
+const DEFAULT_AGENTS = [
+  {
+    id: 'knowledge',
+    name: '知识管家',
+    domain: 'knowledge',
+    description: '整理文章、链接、推文与摘录，生成标题、分类、标签和摘要。',
+    enabled: 1,
+    scope: {
+      accepts: ['文章', '链接', '推文', '摘录', '图片说明'],
+      rejects: ['健康指标', '行动项', '纯灵感']
+    },
+    input_schema: { required: ['text'], optional: ['url', 'media', 'source'] },
+    output_schema: {
+      version: 'knowledge.v0',
+      fields: ['title', 'summary', 'category', 'tags', 'key_points']
+    },
+    escalation: { conditions: ['out_of_scope', 'low_confidence', 'needs_user'] },
+    prompt_version: 'single.v1',
+    sort_order: 0
+  },
+  {
+    id: 'idea',
+    name: '想法教练',
+    domain: 'idea',
+    description: '梳理个人想法、假设和待验证的点子，提炼假设、问题与下一步。',
+    enabled: 0,
+    scope: {
+      accepts: ['想法', '灵感', '假设', '待验证的点子'],
+      rejects: ['纯新闻', '健康指标']
+    },
+    input_schema: { required: ['text'], optional: ['media', 'source'] },
+    output_schema: {
+      version: 'idea.v0',
+      fields: ['refined_statement', 'assumptions', 'questions', 'next_steps', 'stage']
+    },
+    escalation: { conditions: ['out_of_scope', 'needs_user'] },
+    prompt_version: '',
+    sort_order: 1
+  },
+  {
+    id: 'health',
+    name: '健康助手',
+    domain: 'health',
+    description: '整理运动、睡眠和体检指标，给出趋势与可执行建议；不提供医疗诊断。',
+    enabled: 0,
+    scope: {
+      accepts: ['运动记录', '睡眠记录', '体检指标', '身体感受'],
+      rejects: ['医疗诊断', '用药处方']
+    },
+    input_schema: { required: ['structured'], optional: ['text', 'source'] },
+    output_schema: {
+      version: 'health.v0',
+      fields: ['trends', 'anomalies', 'suggestions', 'questions']
+    },
+    escalation: { conditions: ['low_confidence', 'needs_user'] },
+    prompt_version: '',
+    sort_order: 2
+  },
+  {
+    id: 'task',
+    name: '任务回顾管家',
+    domain: 'task',
+    description: '从内容中提取行动项、截止日期和提醒，汇总每日早报与每周回顾。',
+    enabled: 0,
+    scope: {
+      accepts: ['行动项', '截止日期', '项目进展', '周回顾'],
+      rejects: ['纯知识摘录']
+    },
+    input_schema: { required: ['text'], optional: ['structured', 'source'] },
+    output_schema: {
+      version: 'task.v0',
+      fields: ['tasks', 'priorities', 'reminders', 'review_summary']
+    },
+    escalation: { conditions: ['needs_user'] },
+    prompt_version: '',
+    sort_order: 3
+  }
+];
 
 export function getDb() {
   if (db) return db;
@@ -171,6 +285,7 @@ export function getDb() {
   ensureColumn(db, 'captures', 'thread_json', 'TEXT');
   ensureColumn(db, 'captures', 'text_format', "TEXT NOT NULL DEFAULT 'plain'");
   seedCategories(config);
+  seedAgents();
   setMetaIfMissing('schema_version', '1');
   return db;
 }
@@ -234,6 +349,34 @@ export function seedCategories(config = loadConfig()) {
       if (category.fixed) setFixed.run(now, category.key);
     }
     database.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('category_fixed_seeded', '1')").run();
+  }
+}
+
+export function seedAgents() {
+  const database = getDb();
+  const insert = database.prepare(`
+    INSERT OR IGNORE INTO agents
+      (id, name, domain, description, enabled, scope_json, input_schema_json,
+       output_schema_json, escalation_json, prompt_version, sort_order, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const now = nowIso();
+  for (const agent of DEFAULT_AGENTS) {
+    insert.run(
+      agent.id,
+      agent.name,
+      agent.domain,
+      agent.description,
+      agent.enabled ? 1 : 0,
+      JSON.stringify(agent.scope || {}),
+      JSON.stringify(agent.input_schema || {}),
+      JSON.stringify(agent.output_schema || {}),
+      JSON.stringify(agent.escalation || {}),
+      agent.prompt_version || '',
+      Number(agent.sort_order) || 0,
+      now,
+      now
+    );
   }
 }
 
