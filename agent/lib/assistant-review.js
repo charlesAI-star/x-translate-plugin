@@ -104,6 +104,14 @@ export function buildAssistantReviewMarkdown(review, { now = new Date() } = {}) 
     lines.push(health.summary || '近 7 天还没有可统计的健康记录。');
   }
 
+  const nextSteps = Array.isArray(review?.next_steps) ? review.next_steps : [];
+  lines.push('', '## 下周建议');
+  if (nextSteps.length) {
+    for (const step of nextSteps) lines.push(`- ${step}`);
+  } else {
+    lines.push('下周没有需要特别跟进的项，保持当前节奏即可。');
+  }
+
   lines.push(
     '',
     '---',

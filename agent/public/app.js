@@ -920,14 +920,34 @@
     else if (view === 'entries') loadEntries();
   }
 
+  function scrollToAssistantSection(selector) {
+    const target = document.querySelector(selector);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    goToGlobalView('assistant');
+  }
+
   function assistantSuggestions(data) {
     const counts = data.counts || {};
+    const tasks = data.tasks?.day?.counts || {};
+    const ideas = data.ideas?.counts || {};
     const items = [];
+    if (counts.failed) {
+      items.push({ text: `有 ${counts.failed} 条内容处理失败。`, action: '去检查', view: 'entries', status: 'failed', knowledge: true });
+    }
     if (counts.pending) {
       items.push({ text: `收件箱有 ${counts.pending} 项待处理。`, action: '去处理', view: 'inbox' });
     }
-    if (counts.failed) {
-      items.push({ text: `有 ${counts.failed} 条内容处理失败。`, action: '去检查', view: 'entries', status: 'failed', knowledge: true });
+    if (tasks.overdue) {
+      items.push({ text: `有 ${tasks.overdue} 个行动项已逾期。`, action: '查看行动焦点', scroll: '.assistant-tasks' });
+    }
+    if (counts.casesStale) {
+      items.push({ text: `有 ${counts.casesStale} 个案例超过 7 天没有更新。`, action: '去案例', view: 'cases' });
+    }
+    if (ideas.actionable) {
+      items.push({ text: `有 ${ideas.actionable} 个想法可以行动。`, action: '查看想法', scroll: '.assistant-ideas' });
     }
     if (counts.casesEmpty) {
       items.push({ text: `有 ${counts.casesEmpty} 个案例还没有内容。`, action: '去添加', view: 'cases' });
@@ -942,7 +962,7 @@
         view: 'activity'
       });
     }
-    return items.slice(0, 3);
+    return items.slice(0, 4);
   }
 
   async function toggleTaskDone(entryId, index, done, button) {
@@ -1426,6 +1446,18 @@
       );
     }
 
+    const nextSteps = Array.isArray(review.next_steps) ? review.next_steps : [];
+    if (nextSteps.length) {
+      const nextGroup = el('div', { class: 'task-brief-group' });
+      nextGroup.append(el('h4', { text: '下周建议' }));
+      const nextList = el('div', { class: 'task-brief-list' });
+      for (const step of nextSteps) {
+        nextList.append(el('p', { class: 'weekly-review-step', text: step }));
+      }
+      nextGroup.append(nextList);
+      section.append(nextGroup);
+    }
+
     section.append(
       el('p', { class: 'muted small', text: '只在本机汇总，不调用模型；案例笔记原文不会进入回顾。' })
     );
@@ -1706,6 +1738,15 @@
       row.append(el('span', { text: item.text }));
       if (item.href) {
         row.append(el('a', { class: 'btn btn-sm btn-ghost', href: item.href, text: item.action }));
+      } else if (item.scroll) {
+        row.append(
+          el('button', {
+            class: 'btn btn-sm btn-ghost',
+            type: 'button',
+            text: item.action,
+            onclick: () => scrollToAssistantSection(item.scroll)
+          })
+        );
       } else {
         row.append(
           el('button', {

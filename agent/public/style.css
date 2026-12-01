@@ -949,6 +949,12 @@ textarea:focus {
   margin-bottom: 6px;
 }
 
+.weekly-review-step {
+  margin: 0;
+  padding: 4px 8px;
+  line-height: 1.6;
+}
+
 .task-brief-item {
   display: flex;
   flex-direction: column;
