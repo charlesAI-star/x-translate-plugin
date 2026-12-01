@@ -546,6 +546,76 @@ export function getHealthTrends() {
   };
 }
 
+// 路由校准 v0：只读汇总自动路由、同分确认和改派事件，供之后调整规则，不自动修改规则。
+export function getRoutingStats({ days = 30 } = {}) {
+  const windowDays = Math.min(Math.max(Number(days) || 30, 1), 90);
+  const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000).toISOString();
+  const db = getDb();
+  const routeRows = db
+    .prepare("SELECT entry_id, payload_json FROM events WHERE type = 'route' AND created_at >= ? ORDER BY id ASC")
+    .all(since);
+  const routedByEntry = new Map();
+  for (const row of routeRows) {
+    const payload = parseJson(row.payload_json, {});
+    if (!row.entry_id || !payload.agent_id) continue;
+    routedByEntry.set(String(row.entry_id), String(payload.agent_id));
+  }
+  const routeProposals = db
+    .prepare("SELECT payload_json, status FROM proposals WHERE type = 'route_choice' AND created_at >= ?")
+    .all(since)
+    .map((row) => ({ payload: parseJson(row.payload_json, {}), status: row.status }));
+  const ambiguousEntries = new Set(
+    routeProposals.map((item) => String(item.payload.entry_id || '')).filter(Boolean)
+  );
+  const proposalCounts = { total: routeProposals.length, pending: 0, approved: 0, rejected: 0 };
+  for (const item of routeProposals) {
+    if (item.status === 'pending' || item.status === 'approved' || item.status === 'rejected') {
+      proposalCounts[item.status] += 1;
+    }
+  }
+  const reassignRows = db
+    .prepare("SELECT entry_id, payload_json FROM events WHERE type = 'reassign' AND created_at >= ? ORDER BY id ASC")
+    .all(since);
+  const changedEntries = new Set();
+  const changedByAgent = new Map();
+  for (const row of reassignRows) {
+    const entryId = String(row.entry_id || '');
+    const routedAgent = routedByEntry.get(entryId);
+    if (!routedAgent) continue;
+    const payload = parseJson(row.payload_json, {});
+    if (payload.from !== routedAgent || !payload.to || payload.to === payload.from) continue;
+    changedEntries.add(entryId);
+    if (!changedByAgent.has(payload.from)) changedByAgent.set(payload.from, new Set());
+    changedByAgent.get(payload.from).add(entryId);
+  }
+  const byAgent = new Map();
+  for (const agentId of routedByEntry.values()) {
+    const row = byAgent.get(agentId) || { agent_id: agentId, count: 0, changed: 0 };
+    row.count += 1;
+    byAgent.set(agentId, row);
+  }
+  for (const [agentId, entries] of changedByAgent) {
+    const row = byAgent.get(agentId);
+    if (row) row.changed = entries.size;
+  }
+  const agents = [...byAgent.values()].sort(
+    (a, b) => b.count - a.count || a.agent_id.localeCompare(b.agent_id)
+  );
+  const total = routedByEntry.size;
+  return {
+    days: windowDays,
+    since,
+    total,
+    ambiguous: ambiguousEntries.size,
+    changed: changedEntries.size,
+    proposals: proposalCounts,
+    agents,
+    summary: total
+      ? `近 ${windowDays} 天有 ${total} 次自动路由，其中 ${ambiguousEntries.size} 次需要确认，${changedEntries.size} 条后来换了专家。`
+      : `近 ${windowDays} 天还没有自动路由记录。`
+  };
+}
+
 export function getAssistantOverview() {
   const db = getDb();
   const inbox = getInbox({ limit: 5 });

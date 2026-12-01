@@ -1822,6 +1822,53 @@ test('ambiguous auto routing asks the user and applies the chosen expert', async
   await purgeEntry(id);
 });
 
+test('routing stats summarize auto routes and later reassignments', async () => {
+  const before = (await api('/api/routing/stats')).data;
+  const routeId = 'x:tweet:routing-stats-1';
+  const keepId = 'x:tweet:routing-stats-2';
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(routeId, '昨晚睡眠 7.5 小时，跑步 30 分钟。', 'full'),
+        agentId: 'auto'
+      }
+    });
+    await waitStatus(routeId, ['ready']);
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(keepId, '明天之前完成部署，记得补测试。', 'full'),
+        agentId: 'auto'
+      }
+    });
+    await waitStatus(keepId, ['ready']);
+
+    const reassigned = await api(`/api/entries/${encodeURIComponent(routeId)}`, {
+      method: 'PATCH',
+      body: { agent_id: 'task' }
+    });
+    assert.equal(reassigned.status, 200);
+    await waitStatus(routeId, ['ready']);
+
+    const after = (await api('/api/routing/stats')).data;
+    assert.equal(after.total, before.total + 2);
+    assert.equal(after.changed, before.changed + 1);
+    const healthBefore = before.agents.find((item) => item.agent_id === 'health') || { count: 0, changed: 0 };
+    const healthAfter = after.agents.find((item) => item.agent_id === 'health');
+    assert.ok(healthAfter);
+    assert.equal(healthAfter.count, healthBefore.count + 1);
+    assert.equal(healthAfter.changed, healthBefore.changed + 1);
+    assert.match(after.summary, /自动路由/);
+    const week = (await api('/api/routing/stats?days=7')).data;
+    assert.equal(week.days, 7);
+    assert.ok(week.total >= 2);
+  } finally {
+    await purgeEntry(routeId);
+    await purgeEntry(keepId);
+  }
+});
+
 test('re-sending the same id upgrades a saved entry', async () => {
   const result = await api('/ingest', {
     method: 'POST',
