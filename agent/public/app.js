@@ -1230,6 +1230,79 @@
     return section;
   }
 
+  function caseArtifactSection(item) {
+    const artifact = item.artifact || null;
+    const content = artifact?.content || null;
+    const section = el('section', { class: 'case-artifact' });
+    section.append(
+      el(
+        'div',
+        { class: 'assistant-section-head' },
+        el('h3', { text: '专家纪要' }),
+        el('span', { class: 'muted small', text: '模型综合案例条目；健康内容不发送' })
+      )
+    );
+    if (content?.summary) {
+      section.append(el('p', { text: content.summary }));
+      const groups = [
+        ['consensus', '共识'],
+        ['differences', '分歧'],
+        ['next_steps', '下一步'],
+        ['open_questions', '开放问题']
+      ];
+      for (const [key, label] of groups) {
+        const values = Array.isArray(content[key]) ? content[key] : [];
+        if (!values.length) continue;
+        const block = el('div', { class: 'case-artifact-list' });
+        block.append(el('h4', { text: label }));
+        const list = el('ul', {});
+        for (const value of values) list.append(el('li', { text: value }));
+        block.append(list);
+        section.append(block);
+      }
+      if (artifact.created_at) {
+        const at = new Date(artifact.created_at).toLocaleString('zh-CN', {
+          month: 'numeric',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+        section.append(el('p', { class: 'muted small', text: `生成于 ${at}` }));
+      }
+    } else {
+      section.append(
+        el('p', { class: 'muted small', text: '还没有专家纪要。案例里至少需要一条非健康内容。' })
+      );
+    }
+    const button = el('button', {
+      class: 'btn btn-sm',
+      type: 'button',
+      text: content?.summary ? '重新生成' : '生成专家纪要'
+    });
+    button.addEventListener('click', () => generateCaseArtifact(item.id, button));
+    section.append(el('div', { class: 'case-conclusion-actions' }, button));
+    return section;
+  }
+
+  async function generateCaseArtifact(caseId, button) {
+    if (button.disabled) return;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = '正在生成…';
+    await run(async () => {
+      await api(`/api/cases/${encodeURIComponent(caseId)}/artifact`, {
+        method: 'POST',
+        body: {}
+      });
+      toast('专家纪要已生成');
+      renderCaseView(caseId);
+    });
+    if (button.isConnected) {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
+
   async function copyCaseBrief(caseId) {
     await run(async () => {
       const data = await api(`/api/cases/${encodeURIComponent(caseId)}/brief`);
@@ -1429,6 +1502,7 @@
     );
     content.append(el('p', { class: 'muted small', text: `共 ${entries.length} 条内容。` }));
     content.append(caseConclusionSection(item));
+    content.append(caseArtifactSection(item));
 
     if (!entries.length) {
       content.append(

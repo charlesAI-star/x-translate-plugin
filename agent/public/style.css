@@ -951,7 +951,8 @@ textarea:focus {
   margin-top: 24px;
 }
 
-.case-conclusion {
+.case-conclusion,
+.case-artifact {
   margin: 18px 0 4px;
   padding: 14px 16px;
   border: 1px solid var(--line);
@@ -959,13 +960,35 @@ textarea:focus {
   background: var(--panel-2);
 }
 
-.case-conclusion .assistant-section-head {
+.case-conclusion .assistant-section-head,
+.case-artifact .assistant-section-head {
   margin: 0 0 8px;
 }
 
-.case-conclusion .assistant-section-head h3 {
+.case-conclusion .assistant-section-head h3,
+.case-artifact .assistant-section-head h3 {
   margin: 0;
   font-size: 15px;
+}
+
+.case-artifact-list {
+  margin-top: 10px;
+}
+
+.case-artifact-list h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.case-artifact-list ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.case-artifact-list li {
+  margin: 2px 0;
+  line-height: 1.55;
 }
 
 .case-conclusion-input {

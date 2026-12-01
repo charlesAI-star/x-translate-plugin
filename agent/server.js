@@ -14,6 +14,7 @@ import {
 import { getDb } from './lib/db.js';
 import { ingestCapture } from './lib/ingest.js';
 import { buildCaseBrief } from './lib/case-brief.js';
+import { generateCaseArtifact } from './lib/case-artifact.js';
 import * as store from './lib/store.js';
 import {
   authMethod,
@@ -680,7 +681,41 @@ async function handleCaseBrief(req, res, id) {
   const item = store.getCase(id);
   if (!item) throw new HttpError(404, 'not_found', '案例不存在');
   const agentNames = Object.fromEntries(store.listAgents().map((agent) => [agent.id, agent.name]));
-  sendOk(res, buildCaseBrief(item, { agentNames }));
+  sendOk(res, buildCaseBrief(item, { agentNames, artifact: item.artifact }));
+}
+
+const caseArtifactJobs = new Set();
+
+async function handleCaseArtifact(req, res, id) {
+  const item = store.getCase(id);
+  if (!item) throw new HttpError(404, 'not_found', '案例不存在');
+  if (!(item.entries || []).length) throw new HttpError(400, 'empty_case', '案例还没有条目');
+  if (caseArtifactJobs.has(String(id))) throw new HttpError(409, 'busy', '案例纪要正在生成');
+  caseArtifactJobs.add(String(id));
+  try {
+    let generated;
+    try {
+      generated = await generateCaseArtifact(item);
+    } catch (err) {
+      if (err.code === 'no_model_entries') throw new HttpError(400, err.code, err.message);
+      throw new HttpError(502, 'artifact_failed', `案例纪要生成失败：${err.message || '未知错误'}`);
+    }
+    const artifact = store.createCaseArtifact({
+      caseId: id,
+      content: generated.content,
+      promptVersion: generated.promptVersion,
+      model: generated.model
+    });
+    if (!artifact) throw new HttpError(409, 'case_deleted', '案例已删除，纪要未保存');
+    store.recordEvent({
+      type: 'case_artifact',
+      actor: 'agent',
+      payload: { case_id: String(id), artifact_id: artifact.id }
+    });
+    sendOk(res, { artifact, case: store.getCase(id) }, 201);
+  } finally {
+    caseArtifactJobs.delete(String(id));
+  }
 }
 
 function categoriesPayload() {
@@ -1191,6 +1226,11 @@ async function route(req, res) {
   match = pathname.match(/^\/api\/cases\/([^/]+)\/brief$/);
   if (match) {
     if (method === 'GET') return handleCaseBrief(req, res, entryIdFromPath(match[1]));
+    throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  }
+  match = pathname.match(/^\/api\/cases\/([^/]+)\/artifact$/);
+  if (match) {
+    if (method === 'POST') return handleCaseArtifact(req, res, entryIdFromPath(match[1]));
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');
   }
   match = pathname.match(/^\/api\/cases\/([^/]+)\/entries\/([^/]+)$/);
