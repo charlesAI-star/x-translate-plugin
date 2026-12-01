@@ -951,6 +951,38 @@ textarea:focus {
   margin-top: 24px;
 }
 
+.case-conclusion {
+  margin: 18px 0 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.case-conclusion .assistant-section-head {
+  margin: 0 0 8px;
+}
+
+.case-conclusion .assistant-section-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.case-conclusion-input {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  background: var(--panel);
+  line-height: 1.55;
+}
+
+.case-conclusion-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
 .case-entry-list {
   display: flex;
   flex-direction: column;

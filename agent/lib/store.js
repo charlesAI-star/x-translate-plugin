@@ -456,6 +456,7 @@ function caseRow(row) {
     id: row.id,
     title: row.title,
     question: row.question || '',
+    conclusion: row.conclusion || '',
     status: row.status,
     entry_count: Number(row.entry_count || 0),
     agent_ids: agentIds,
@@ -499,7 +500,7 @@ export function createCase({ title, question = '' }) {
   return getCase(id);
 }
 
-export function updateCase(id, { title, question, status } = {}) {
+export function updateCase(id, { title, question, conclusion, status } = {}) {
   const db = getDb();
   const current = db.prepare('SELECT * FROM cases WHERE id = ?').get(String(id));
   if (!current) return null;
@@ -508,17 +509,15 @@ export function updateCase(id, { title, question, status } = {}) {
     throw Object.assign(new Error('案例标题不能为空'), { code: 'bad_request' });
   }
   const nextQuestion = question === undefined ? current.question : truncate(String(question).trim(), 500);
+  const nextConclusion =
+    conclusion === undefined ? current.conclusion || '' : truncate(String(conclusion).trim(), 2000);
   const nextStatus = status === undefined ? current.status : String(status);
   if (!['open', 'archived'].includes(nextStatus)) {
     throw Object.assign(new Error('案例状态无效'), { code: 'bad_request' });
   }
-  db.prepare('UPDATE cases SET title = ?, question = ?, status = ?, updated_at = ? WHERE id = ?').run(
-    nextTitle,
-    nextQuestion,
-    nextStatus,
-    nowIso(),
-    String(id)
-  );
+  db.prepare(
+    'UPDATE cases SET title = ?, question = ?, conclusion = ?, status = ?, updated_at = ? WHERE id = ?'
+  ).run(nextTitle, nextQuestion, nextConclusion, nextStatus, nowIso(), String(id));
   return getCase(id);
 }
 

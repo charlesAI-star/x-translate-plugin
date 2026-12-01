@@ -1195,6 +1195,60 @@
     return card;
   }
 
+  function caseConclusionSection(item) {
+    const section = el('section', { class: 'case-conclusion' });
+    section.append(
+      el(
+        'div',
+        { class: 'assistant-section-head' },
+        el('h3', { text: '案例结论' }),
+        el('span', { class: 'muted small', text: '会一起进入案例简报' })
+      )
+    );
+    const textarea = el('textarea', {
+      class: 'case-conclusion-input',
+      rows: '4',
+      maxlength: '2000',
+      placeholder: '这个案例目前得出的结论…'
+    });
+    textarea.value = item.conclusion || '';
+    const save = el('button', { class: 'btn btn-sm', type: 'button', text: '保存结论' });
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      await run(async () => {
+        const data = await api(`/api/cases/${encodeURIComponent(item.id)}`, {
+          method: 'PATCH',
+          body: { conclusion: textarea.value }
+        });
+        item.conclusion = data.case.conclusion || '';
+        textarea.value = item.conclusion;
+        toast('案例结论已保存');
+      });
+      save.disabled = false;
+    });
+    section.append(textarea, el('div', { class: 'case-conclusion-actions' }, save));
+    return section;
+  }
+
+  async function copyCaseBrief(caseId) {
+    await run(async () => {
+      const data = await api(`/api/cases/${encodeURIComponent(caseId)}/brief`);
+      try {
+        await navigator.clipboard.writeText(data.markdown);
+      } catch {
+        const area = document.createElement('textarea');
+        area.value = data.markdown;
+        area.style.position = 'fixed';
+        area.style.left = '-9999px';
+        document.body.append(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+      }
+      toast('案例简报已复制');
+    });
+  }
+
   function openCase(id) {
     state.view = 'case';
     state.caseId = id;
@@ -1350,6 +1404,12 @@
           el('button', {
             class: 'btn btn-sm',
             type: 'button',
+            text: '复制简报',
+            onclick: () => copyCaseBrief(item.id)
+          }),
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
             text: '返回案例',
             onclick: () => {
               state.view = 'cases';
@@ -1368,6 +1428,7 @@
       )
     );
     content.append(el('p', { class: 'muted small', text: `共 ${entries.length} 条内容。` }));
+    content.append(caseConclusionSection(item));
 
     if (!entries.length) {
       content.append(

@@ -13,6 +13,7 @@ import {
 } from './lib/config.js';
 import { getDb } from './lib/db.js';
 import { ingestCapture } from './lib/ingest.js';
+import { buildCaseBrief } from './lib/case-brief.js';
 import * as store from './lib/store.js';
 import {
   authMethod,
@@ -675,6 +676,13 @@ async function handleCaseEntry(req, res, caseId, entryId, method) {
   sendOk(res, { case: store.getCase(caseId) });
 }
 
+async function handleCaseBrief(req, res, id) {
+  const item = store.getCase(id);
+  if (!item) throw new HttpError(404, 'not_found', '案例不存在');
+  const agentNames = Object.fromEntries(store.listAgents().map((agent) => [agent.id, agent.name]));
+  sendOk(res, buildCaseBrief(item, { agentNames }));
+}
+
 function categoriesPayload() {
   return {
     tree: store.buildCategoryTree(),
@@ -1147,6 +1155,11 @@ async function route(req, res) {
 
   let match = pathname.match(/^\/api\/cases\/([^/]+)\/entries$/);
   if (match) return handleCaseEntries(req, res, entryIdFromPath(match[1]), method);
+  match = pathname.match(/^\/api\/cases\/([^/]+)\/brief$/);
+  if (match) {
+    if (method === 'GET') return handleCaseBrief(req, res, entryIdFromPath(match[1]));
+    throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  }
   match = pathname.match(/^\/api\/cases\/([^/]+)\/entries\/([^/]+)$/);
   if (match) {
     return handleCaseEntry(req, res, entryIdFromPath(match[1]), entryIdFromPath(match[2]), method);
