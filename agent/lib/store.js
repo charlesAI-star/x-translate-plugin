@@ -230,6 +230,174 @@ export function getStats() {
   };
 }
 
+function parseAgent(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    domain: row.domain,
+    description: row.description || '',
+    enabled: Boolean(row.enabled),
+    scope: parseJson(row.scope_json, {}),
+    input_schema: parseJson(row.input_schema_json, {}),
+    output_schema: parseJson(row.output_schema_json, {}),
+    escalation: parseJson(row.escalation_json, {}),
+    prompt_version: row.prompt_version || '',
+    sort_order: Number(row.sort_order || 0),
+    run_count: Number(row.run_count || 0),
+    last_run_at: row.last_run_at || null,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  };
+}
+
+export function listAgents() {
+  return getDb()
+    .prepare(`
+      SELECT a.*,
+        (SELECT COUNT(*) FROM agent_runs r WHERE r.agent_id = a.id) AS run_count,
+        (SELECT MAX(r.started_at) FROM agent_runs r WHERE r.agent_id = a.id) AS last_run_at
+      FROM agents a
+      ORDER BY a.sort_order ASC, a.id ASC
+    `)
+    .all()
+    .map(parseAgent);
+}
+
+export function getAgent(id) {
+  return parseAgent(getDb().prepare('SELECT * FROM agents WHERE id = ?').get(String(id)));
+}
+
+function parseAgentRun(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    entry_id: row.entry_id,
+    entry_title: row.entry_title || '',
+    agent_id: row.agent_id,
+    task: row.task,
+    status: row.status,
+    input_summary: row.input_summary || '',
+    output: parseJson(row.output_json, null),
+    error: row.error || null,
+    model: row.model || '',
+    prompt_version: row.prompt_version || '',
+    started_at: row.started_at,
+    finished_at: row.finished_at || null,
+    duration_ms:
+      row.duration_ms === null || row.duration_ms === undefined ? null : Number(row.duration_ms)
+  };
+}
+
+export function listAgentRuns(options = {}) {
+  const db = getDb();
+  const where = [];
+  const params = [];
+  const entryId = toId(options.entryId);
+  if (entryId) {
+    where.push('r.entry_id = ?');
+    params.push(entryId);
+  }
+  const agentId = toId(options.agentId);
+  if (agentId) {
+    where.push('r.agent_id = ?');
+    params.push(agentId);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const total = db.prepare(`SELECT COUNT(*) AS c FROM agent_runs r ${whereSql}`).get(...params).c;
+  const limit = Math.min(100, Math.max(1, Number(options.limit) || 20));
+  const offset = Math.max(0, Number(options.offset) || 0);
+  const rows = db
+    .prepare(`
+      SELECT r.*, e.title AS entry_title
+      FROM agent_runs r
+      LEFT JOIN entries e ON e.id = r.entry_id
+      ${whereSql}
+      ORDER BY r.started_at DESC, r.rowid DESC
+      LIMIT ? OFFSET ?
+    `)
+    .all(...params, limit, offset);
+  return {
+    items: rows.map(parseAgentRun),
+    total: Number(total || 0),
+    limit,
+    offset
+  };
+}
+
+export function getAgentRun(id) {
+  const row = getDb()
+    .prepare(`
+      SELECT r.*, e.title AS entry_title
+      FROM agent_runs r
+      LEFT JOIN entries e ON e.id = r.entry_id
+      WHERE r.id = ?
+    `)
+    .get(String(id));
+  return parseAgentRun(row);
+}
+
+export function createAgentRun({
+  entryId,
+  agentId = 'knowledge',
+  task,
+  inputSummary = '',
+  model = '',
+  promptVersion = ''
+}) {
+  const id = randomKey('run');
+  const now = nowIso();
+  getDb()
+    .prepare(`
+      INSERT INTO agent_runs
+        (id, entry_id, agent_id, task, status, input_summary, output_json,
+         error, model, prompt_version, started_at, finished_at, duration_ms)
+      VALUES (?, ?, ?, ?, 'running', ?, NULL, NULL, ?, ?, ?, NULL, NULL)
+    `)
+    .run(
+      id,
+      String(entryId),
+      String(agentId),
+      String(task),
+      truncate(inputSummary, 200),
+      String(model || ''),
+      String(promptVersion || ''),
+      now
+    );
+  return getAgentRun(id);
+}
+
+export function finishAgentRun(id, { status = 'done', error = null, output = null, durationMs = null } = {}) {
+  const duration =
+    durationMs === null || durationMs === undefined ? null : Math.max(0, Math.round(Number(durationMs) || 0));
+  getDb()
+    .prepare(`
+      UPDATE agent_runs
+      SET status = ?, error = ?, output_json = ?, duration_ms = ?, finished_at = ?
+      WHERE id = ? AND status = 'running'
+    `)
+    .run(
+      String(status),
+      error ? truncate(error, 500) : null,
+      output === null || output === undefined ? null : JSON.stringify(output),
+      duration,
+      nowIso(),
+      String(id)
+    );
+  return getAgentRun(id);
+}
+
+export function markInterruptedAgentRuns() {
+  const result = getDb()
+    .prepare(`
+      UPDATE agent_runs
+      SET status = 'failed', error = ?, finished_at = ?
+      WHERE status = 'running'
+    `)
+    .run('服务重启，运行已中断', nowIso());
+  return Number(result.changes || 0);
+}
+
 export function createEntryFromCapture(capture, mode = 'full') {
   const db = getDb();
   const now = nowIso();

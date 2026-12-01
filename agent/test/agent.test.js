@@ -248,7 +248,7 @@ test('serves the web UI', async () => {
   const page = await fetch(`${base}/`);
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /X 知识库/);
+  assert.match(html, /个人助理/);
   assert.match(html, /app\.js/);
 });
 
@@ -281,6 +281,8 @@ test('bootstrap returns session, status, categories and entries in one request',
   assert.equal(result.data.session.method, 'token');
   assert.equal(typeof result.data.status.stats, 'object');
   assert.ok(Array.isArray(result.data.categories.tree));
+  assert.ok(Array.isArray(result.data.agents));
+  assert.ok(result.data.agents.some((agent) => agent.id === 'knowledge' && agent.enabled));
   assert.ok(Array.isArray(result.data.entries.items));
   assert.ok(result.data.entries.items.length <= 5);
 
@@ -665,6 +667,51 @@ test('full mode creates a summary and key points', async () => {
   assert.deepEqual(analyzed.analysis.key_points, ['要点一', '要点二']);
 });
 
+test('agent registry lists enabled and planned experts', async () => {
+  const result = await api('/api/agents');
+  assert.equal(result.status, 200);
+  const knowledge = result.data.agents.find((agent) => agent.id === 'knowledge');
+  assert.ok(knowledge);
+  assert.equal(knowledge.name, '知识管家');
+  assert.equal(knowledge.enabled, true);
+  assert.ok(knowledge.scope.accepts.includes('文章'));
+  assert.ok(knowledge.run_count >= 1);
+  const planned = result.data.agents.filter((agent) => !agent.enabled).map((agent) => agent.id);
+  assert.ok(planned.includes('idea'));
+  assert.ok(planned.includes('health'));
+  assert.ok(planned.includes('task'));
+});
+
+test('knowledge runs are traced and exposed on entry detail', async () => {
+  const run = await waitFor(async () => {
+    const result = await api('/api/runs?entry_id=x:tweet:full-1');
+    const item = result.data.items[0];
+    return item && item.status === 'done' ? item : null;
+  });
+  assert.equal(run.agent_id, 'knowledge');
+  assert.equal(run.task, 'full');
+  assert.ok(run.duration_ms >= 0);
+  assert.equal(run.model, 'sonnet');
+  assert.equal(run.prompt_version, 'single.v1');
+  assert.equal(run.output.category_l1, 'ai');
+  assert.equal(run.output.confidence, null);
+
+  const filtered = await api('/api/runs?agent_id=knowledge&limit=2');
+  assert.equal(filtered.status, 200);
+  assert.ok(filtered.data.items.length <= 2);
+  assert.ok(filtered.data.items.every((item) => item.agent_id === 'knowledge'));
+
+  const detail = await api('/api/entries/x:tweet:full-1');
+  assert.equal(detail.status, 200);
+  assert.ok(detail.data.entry.agent_runs.some((item) => item.id === run.id));
+
+  const single = await api(`/api/runs/${run.id}`);
+  assert.equal(single.status, 200);
+  assert.equal(single.data.run.id, run.id);
+  assert.equal(single.data.run.entry_title, '完整分析标题');
+  assert.equal((await api('/api/runs/run_missing')).status, 404);
+});
+
 test('re-sending the same id upgrades a saved entry', async () => {
   const result = await api('/ingest', {
     method: 'POST',
@@ -811,6 +858,20 @@ test('startup recovery marks stale running weekly runs interrupted', () => {
   const run = store.getWeeklyRun('stale-run');
   assert.equal(run.status, 'interrupted');
   assert.match(run.error, /中断/);
+});
+
+test('startup recovery marks stale running agent runs failed', () => {
+  const run = store.createAgentRun({
+    entryId: 'x:tweet:full-1',
+    agentId: 'knowledge',
+    task: 'full',
+    inputSummary: '测试中断'
+  });
+  assert.equal(run.status, 'running');
+  assert.equal(store.markInterruptedAgentRuns(), 1);
+  const recovered = store.getAgentRun(run.id);
+  assert.equal(recovered.status, 'failed');
+  assert.match(recovered.error, /中断/);
 });
 
 test('mutating API actions require a JSON content type', async () => {
@@ -985,6 +1046,10 @@ test('deleting a running entry aborts its analysis and restore re-enqueues it', 
     const after = await entry(id);
     assert.equal(after.status, 'pending');
     assert.equal(after.summary || '', '');
+
+    const cancelledRun = await api(`/api/runs?entry_id=${encodeURIComponent(id)}`);
+    assert.equal(cancelledRun.data.items[0].status, 'cancelled');
+    assert.match(cancelledRun.data.items[0].error, /取消/);
 
     const restored = await api(`/api/entries/${encodeURIComponent(id)}`, {
       method: 'PATCH',

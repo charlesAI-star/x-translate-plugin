@@ -11,12 +11,14 @@
     classified: '已分类待分析',
     ready: '已分析',
     failed: '失败',
+    done: '完成',
     running: '运行中',
     completed: '已完成',
     interrupted: '已中断',
     cancelled: '已取消'
   };
   const MODE_LABELS = { save: '仅保存', classify: '仅整理', full: '完整分析' };
+  const TASK_LABELS = { save: '保存', classify: '整理分类', full: '完整分析' };
   const PHASE_LABELS = {
     scan: '扫描',
     govern: '分类治理',
@@ -48,6 +50,7 @@
     stats: null,
     tree: [],
     all: [],
+    agents: [],
     pendingProposals: [],
     expandedCategories: loadExpandedCategories(),
     entry: null,
@@ -278,7 +281,7 @@
       toggle.textContent = passwordMode ? '改用 Token 登录' : '改用密码登录';
     }
     const title = $('#auth-title');
-    if (title) title.textContent = passwordMode ? '登录知识库' : '需要访问凭证';
+    if (title) title.textContent = passwordMode ? '登录个人助理' : '需要访问凭证';
     const hint = $('#auth-hint');
     if (hint) {
       hint.textContent = passwordMode
@@ -395,6 +398,28 @@
     const data = await api('/api/categories');
     applyCategories(data);
     return data;
+  }
+
+  function applyAgents(agents) {
+    state.agents = Array.isArray(agents) ? agents : [];
+    updateAgentCount();
+  }
+
+  function updateAgentCount() {
+    const node = $('#count-agents');
+    if (!node) return;
+    node.textContent = String(state.agents.filter((agent) => agent.enabled).length);
+  }
+
+  function agentName(id) {
+    const agent = state.agents.find((item) => item.id === id);
+    return agent ? agent.name : id;
+  }
+
+  function formatDuration(ms) {
+    if (ms === null || ms === undefined) return '';
+    if (ms < 1000) return `${Math.round(ms)} ms`;
+    return `${(ms / 1000).toFixed(1)} s`;
   }
 
   function categoryName(key) {
@@ -777,6 +802,33 @@
     }
   }
 
+  function runTraceRow(run, options = {}) {
+    const row = el(options.onclick ? 'button' : 'div', {
+      class: `run-trace-row ${options.onclick ? 'run-trace-button' : ''}`.trim(),
+      type: options.onclick ? 'button' : undefined,
+      onclick: options.onclick
+    });
+    const line = el('div', { class: 'run-trace-line' });
+    line.append(statusBadge(run.status));
+    line.append(el('span', { class: 'run-trace-agent', text: agentName(run.agent_id) }));
+    line.append(el('span', { class: 'run-trace-task', text: TASK_LABELS[run.task] || run.task }));
+    if (options.showEntry) {
+      line.append(
+        el('span', {
+          class: 'run-trace-entry',
+          text: run.entry_title || run.entry_id
+        })
+      );
+    }
+    const duration = formatDuration(run.duration_ms);
+    if (duration) line.append(el('span', { class: 'run-trace-duration', text: duration }));
+    if (!options.showEntry) line.append(el('span', { class: 'spacer' }));
+    line.append(el('span', { class: 'muted small', text: fmtDate(run.started_at) }));
+    row.append(line);
+    if (run.error) row.append(el('div', { class: 'run-trace-error', text: run.error }));
+    return row;
+  }
+
   function mediaGallery(media) {
     const gallery = el('div', { class: 'media-grid' });
     for (const item of media || []) {
@@ -1117,6 +1169,16 @@
       body.append(section);
     }
 
+    const runs = Array.isArray(entry.agent_runs) ? entry.agent_runs : [];
+    if (runs.length) {
+      const section = el('section', { class: 'detail-section' });
+      section.append(el('h4', { text: '处理轨迹' }));
+      const list = el('div', { class: 'run-trace-list' });
+      for (const run of runs) list.append(runTraceRow(run));
+      section.append(list);
+      body.append(section);
+    }
+
     const metaGrid = el('dl', { class: 'meta-grid' });
     const metaItems = [
       ['条目 ID', entry.id],
@@ -1424,6 +1486,104 @@
         }
       }
     }, 2000);
+  }
+
+  /* Agents */
+
+  function agentCard(agent) {
+    const card = el('article', { class: `agent-card ${agent.enabled ? '' : 'disabled'}`.trim() });
+    const head = el('div', { class: 'agent-head' });
+    const main = el('div', { class: 'agent-main' });
+    const titleRow = el('div', { class: 'agent-title' });
+    titleRow.append(el('h3', { text: agent.name }));
+    titleRow.append(agent.enabled ? badge('已启用', 'status-ready') : badge('规划中', 'mode'));
+    main.append(titleRow);
+    main.append(el('p', { class: 'muted small', text: agent.description || `${agent.domain} 领域` }));
+    head.append(main);
+    const stats = el('div', { class: 'agent-stats' });
+    stats.append(el('strong', { text: String(agent.run_count || 0) }));
+    stats.append(el('span', { text: '次运行' }));
+    head.append(stats);
+    card.append(head);
+
+    const accepts = Array.isArray(agent.scope?.accepts) ? agent.scope.accepts : [];
+    if (accepts.length) {
+      const tags = el('div', { class: 'tag-row' });
+      for (const item of accepts) tags.append(el('span', { class: 'tag', text: item }));
+      card.append(tags);
+    }
+
+    const meta = el('div', { class: 'meta-line' });
+    meta.append(el('span', { text: `领域：${agent.domain}` }));
+    if (agent.prompt_version) meta.append(el('span', { text: `提示词：${agent.prompt_version}` }));
+    if (agent.output_schema?.version) meta.append(el('span', { text: `输出：${agent.output_schema.version}` }));
+    meta.append(
+      el('span', {
+        text: agent.last_run_at ? `最近运行：${fmtDate(agent.last_run_at)}` : '还没有运行记录'
+      })
+    );
+    card.append(meta);
+    return card;
+  }
+
+  async function renderAgentsView() {
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+    content.append(el('div', { class: 'skeleton', style: 'height:120px' }));
+    let agentsData;
+    let runsData;
+    try {
+      [agentsData, runsData] = await Promise.all([api('/api/agents'), api('/api/runs?limit=10')]);
+    } catch (err) {
+      clear(content);
+      content.append(el('div', { class: 'empty' }, el('h3', { text: '加载失败' }), el('p', { text: err.message })));
+      return;
+    }
+    applyAgents(agentsData.agents);
+    clear(content);
+    content.append(
+      el(
+        'div',
+        { class: 'page-head' },
+        el(
+          'div',
+          {},
+          el('h2', { text: '专家' }),
+          el('p', {
+            text: '主助理按内容领域选择专家；每个专家只处理自己声明的范围，并记录每次运行轨迹。'
+          })
+        )
+      )
+    );
+
+    if (!state.agents.length) {
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '还没有登记专家' }),
+          el('p', { text: '启动服务后会自动登记内置专家。' })
+        )
+      );
+      return;
+    }
+
+    const grid = el('div', { class: 'agent-grid' });
+    for (const agent of state.agents) grid.append(agentCard(agent));
+    content.append(grid);
+
+    const runs = runsData.items || [];
+    if (runs.length) {
+      const section = el('section', { class: 'detail-section agent-runs' });
+      section.append(el('h4', { text: '最近运行' }));
+      const list = el('div', { class: 'run-trace-list' });
+      for (const run of runs) {
+        list.append(runTraceRow(run, { showEntry: true, onclick: () => openEntry(run.entry_id) }));
+      }
+      section.append(list);
+      content.append(section);
+    }
   }
 
   /* Activity */
@@ -2619,6 +2779,7 @@
         else if (view === 'weekly') renderWeeklyView();
         else if (view === 'summaries') renderSummariesView();
         else if (view === 'categories') renderCategoriesView();
+        else if (view === 'agents') renderAgentsView();
         else if (view === 'activity') renderActivityView();
       });
     }
@@ -2630,6 +2791,7 @@
       else if (state.view === 'weekly') renderWeeklyView();
       else if (state.view === 'summaries') renderSummariesView();
       else if (state.view === 'categories') renderCategoriesView();
+      else if (state.view === 'agents') renderAgentsView();
       else if (state.view === 'activity') renderActivityView();
     });
 
@@ -2849,6 +3011,7 @@
     }
     if (data.status) applyStatus(data.status);
     if (data.categories) applyCategories(data.categories);
+    if (data.agents) applyAgents(data.agents);
     updateNav();
     $('#topbar')?.classList.toggle('hidden', state.view !== 'entries');
     if (state.view === 'entries') {
@@ -2862,6 +3025,7 @@
     } else if (state.view === 'weekly') renderWeeklyView();
     else if (state.view === 'summaries') renderSummariesView();
     else if (state.view === 'categories') renderCategoriesView();
+    else if (state.view === 'agents') renderAgentsView();
     else if (state.view === 'activity') renderActivityView();
     updateEndpoint();
   }

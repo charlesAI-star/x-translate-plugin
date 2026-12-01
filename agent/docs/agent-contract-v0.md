@@ -1,6 +1,13 @@
 # 专家 Agent 契约 v0（讨论稿）
 
-> 状态：讨论稿，尚未实现。目标是用最小契约支持「主助理 + 专家 agent + 结构化协作空间」，后续按实际需要逐步加字段。
+> 状态：v0 部分实现。`agents` / `agent_runs` 表、内置专家登记和知识管家的运行轨迹已经落地；路由、审批队列和 case 仍为讨论稿。
+
+当前实现：
+
+- `agents`：登记 `id / name / domain / enabled / scope / input_schema / output_schema / escalation / prompt_version`。
+- `agent_runs`：记录 `entry_id / agent_id / task / status / input_summary / output / error / model / prompt_version / duration_ms`。
+- 接口：`GET /api/agents`、`GET /api/runs`、`GET /api/runs/:id`，条目详情附带最近 20 条 `agent_runs`。
+- 内置专家：`knowledge` 已启用；`idea`、`health`、`task` 先登记为未启用，接口和契约稳定后再实现。
 
 ## 1. 角色
 

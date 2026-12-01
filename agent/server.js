@@ -623,7 +623,8 @@ async function handleBootstrap(req, res, url) {
   const payload = {
     session,
     status: statusPayload(),
-    categories: categoriesPayload()
+    categories: categoriesPayload(),
+    agents: store.listAgents()
   };
   if (query.entries === '1') {
     payload.entries = store.listEntries({
@@ -675,10 +676,41 @@ async function handleDeleteEntry(req, res, id, url) {
   sendOk(res, result);
 }
 
+function entryPayload(entry) {
+  const payload = renderEntryForApi(entry);
+  if (payload) {
+    payload.agent_runs = store.listAgentRuns({ entryId: entry.id, limit: 20 }).items;
+  }
+  return payload;
+}
+
 async function handleGetEntry(req, res, id) {
   const entry = store.getEntry(id);
   if (!entry) throw new HttpError(404, 'not_found', '条目不存在');
-  sendOk(res, { entry: renderEntryForApi(entry) });
+  sendOk(res, { entry: entryPayload(entry) });
+}
+
+async function handleAgents(req, res) {
+  sendOk(res, { agents: store.listAgents() });
+}
+
+async function handleRuns(req, res, url) {
+  const query = parseQuery(url);
+  sendOk(
+    res,
+    store.listAgentRuns({
+      entryId: query.entry_id,
+      agentId: query.agent_id,
+      limit: query.limit,
+      offset: query.offset
+    })
+  );
+}
+
+async function handleRun(req, res, id) {
+  const run = store.getAgentRun(id);
+  if (!run) throw new HttpError(404, 'not_found', '运行记录不存在');
+  sendOk(res, { run });
 }
 
 async function handlePatchEntry(req, res, id) {
@@ -689,7 +721,7 @@ async function handlePatchEntry(req, res, id) {
     cancelEntry(id);
     store.softDeleteEntry(id, 'user');
     syncEntryMarkdown(id);
-    sendOk(res, { entry: renderEntryForApi(store.getEntry(id)) });
+    sendOk(res, { entry: entryPayload(store.getEntry(id)) });
     return;
   }
   if (body.restore === true) {
@@ -697,7 +729,7 @@ async function handlePatchEntry(req, res, id) {
     const restored = store.getEntry(id);
     if (restored && restored.status === 'pending') enqueue(id);
     syncEntryMarkdown(id);
-    sendOk(res, { entry: renderEntryForApi(store.getEntry(id)) });
+    sendOk(res, { entry: entryPayload(store.getEntry(id)) });
     return;
   }
   if (body.category_l1 !== undefined || body.category_l2 !== undefined) {
@@ -711,7 +743,7 @@ async function handlePatchEntry(req, res, id) {
     } catch (err) {
       throw new HttpError(err.code === 'not_found' ? 404 : 400, err.code || 'bad_category', err.message);
     }
-    sendOk(res, { entry: renderEntryForApi(store.getEntry(id)) });
+    sendOk(res, { entry: entryPayload(store.getEntry(id)) });
     return;
   }
   throw new HttpError(400, 'bad_request', '没有可执行的修改');
@@ -725,7 +757,7 @@ async function handleEntryAction(req, res, id, action) {
     if (entry.status === 'processing') throw new HttpError(409, 'busy', '这条内容正在处理');
     store.retryEntry(id);
     enqueue(id);
-    sendOk(res, { entry: renderEntryForApi(store.getEntry(id)) });
+    sendOk(res, { entry: entryPayload(store.getEntry(id)) });
     return;
   }
   if (action === 'process') {
@@ -737,7 +769,7 @@ async function handleEntryAction(req, res, id, action) {
     if (entry.status === 'processing') throw new HttpError(409, 'busy', '这条内容正在处理');
     store.updateEntryMode(id, mode);
     enqueue(id);
-    sendOk(res, { entry: renderEntryForApi(store.getEntry(id)) });
+    sendOk(res, { entry: entryPayload(store.getEntry(id)) });
     return;
   }
   if (action === 'notes') {
@@ -745,7 +777,7 @@ async function handleEntryAction(req, res, id, action) {
     try {
       const note = store.addNote(id, body.body, 'user');
       syncEntryMarkdown(id);
-      sendOk(res, { note, entry: renderEntryForApi(store.getEntry(id)) }, 201);
+      sendOk(res, { note, entry: entryPayload(store.getEntry(id)) }, 201);
     } catch (err) {
       throw new HttpError(400, err.code || 'bad_note', err.message);
     }
@@ -762,7 +794,7 @@ async function handleNote(req, res, noteId, method) {
     try {
       const updated = store.updateNote(noteId, body.body, 'user');
       syncEntryMarkdown(note.entry_id);
-      sendOk(res, { note: updated, entry: renderEntryForApi(store.getEntry(note.entry_id)) });
+      sendOk(res, { note: updated, entry: entryPayload(store.getEntry(note.entry_id)) });
     } catch (err) {
       throw new HttpError(400, err.code || 'bad_note', err.message);
     }
@@ -771,7 +803,7 @@ async function handleNote(req, res, noteId, method) {
   if (method === 'DELETE') {
     store.deleteNote(noteId, 'user');
     syncEntryMarkdown(note.entry_id);
-    sendOk(res, { entry: renderEntryForApi(store.getEntry(note.entry_id)) });
+    sendOk(res, { entry: entryPayload(store.getEntry(note.entry_id)) });
     return;
   }
   throw new HttpError(405, 'method_not_allowed', '不支持的方法');
@@ -962,6 +994,8 @@ async function route(req, res) {
   if (method === 'POST' && pathname === '/api/settings/password') return handleSetPassword(req, res);
   if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res);
   if (method === 'GET' && pathname === '/api/activity') return handleActivity(req, res, url);
+  if (method === 'GET' && pathname === '/api/agents') return handleAgents(req, res);
+  if (method === 'GET' && pathname === '/api/runs') return handleRuns(req, res, url);
   if (method === 'GET' && pathname === '/api/entries') return handleListEntries(req, res, url);
   if (method === 'GET' && pathname === '/api/categories') return handleCategories(req, res, method);
   if (method === 'POST' && pathname === '/api/categories') return handleCategories(req, res, method);
@@ -975,6 +1009,11 @@ async function route(req, res) {
   let match = pathname.match(/^\/api\/entries\/([^/]+)\/(notes|retry|process)$/);
   if (match) {
     if (method === 'POST') return handleEntryAction(req, res, entryIdFromPath(match[1]), match[2]);
+    throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  }
+  match = pathname.match(/^\/api\/runs\/([^/]+)$/);
+  if (match) {
+    if (method === 'GET') return handleRun(req, res, entryIdFromPath(match[1]));
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');
   }
   match = pathname.match(/^\/api\/entries\/([^/]+)$/);
