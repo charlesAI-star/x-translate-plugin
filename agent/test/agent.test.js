@@ -691,7 +691,7 @@ test('full mode creates a summary and key points', async () => {
   assert.deepEqual(analyzed.analysis.key_points, ['要点一', '要点二']);
 });
 
-test('agent registry lists enabled and planned experts', async () => {
+test('agent registry lists the enabled experts', async () => {
   const result = await api('/api/agents');
   assert.equal(result.status, 200);
   const knowledge = result.data.agents.find((agent) => agent.id === 'knowledge');
@@ -710,10 +710,13 @@ test('agent registry lists enabled and planned experts', async () => {
   assert.equal(task.name, '任务回顾管家');
   assert.equal(task.enabled, true);
   assert.equal(task.prompt_version, 'task.v1');
+  const health = result.data.agents.find((agent) => agent.id === 'health');
+  assert.ok(health);
+  assert.equal(health.name, '健康助手');
+  assert.equal(health.enabled, true);
+  assert.equal(health.prompt_version, 'health.local.v1');
   const planned = result.data.agents.filter((agent) => !agent.enabled).map((agent) => agent.id);
-  assert.ok(!planned.includes('idea'));
-  assert.ok(!planned.includes('task'));
-  assert.ok(planned.includes('health'));
+  assert.deepEqual(planned, []);
 });
 
 test('knowledge runs are traced and exposed on entry detail', async () => {
@@ -747,13 +750,19 @@ test('knowledge runs are traced and exposed on entry detail', async () => {
 });
 
 test('ingest rejects unknown or disabled experts', async () => {
-  assert.equal(store.getAgent('idea').enabled, true);
-  const disabled = await api('/ingest', {
-    method: 'POST',
-    body: { ...capture('x:tweet:agent-disabled-1', '健康内容', 'save'), agentId: 'health' }
-  });
-  assert.equal(disabled.status, 400);
-  assert.equal(disabled.data.error.code, 'agent_disabled');
+  assert.equal(store.getAgent('health').enabled, true);
+  // 暂时停用一个专家，验证 ingest 会拒绝；结束后恢复，避免影响后续用例。
+  getDb().prepare('UPDATE agents SET enabled = 0 WHERE id = ?').run('health');
+  try {
+    const disabled = await api('/ingest', {
+      method: 'POST',
+      body: { ...capture('x:tweet:agent-disabled-1', '健康内容', 'save'), agentId: 'health' }
+    });
+    assert.equal(disabled.status, 400);
+    assert.equal(disabled.data.error.code, 'agent_disabled');
+  } finally {
+    getDb().prepare('UPDATE agents SET enabled = 1 WHERE id = ?').run('health');
+  }
 
   const unknown = await api('/ingest', {
     method: 'POST',
@@ -932,6 +941,75 @@ test('task review extracts action items and records a trace', async () => {
   assert.equal(taskRun.output.task_count, 2);
 
   await purgeEntry('x:tweet:task-1');
+});
+
+test('health assistant extracts metrics locally without calling the model', async () => {
+  const llmBefore = llmCalls.length;
+  const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats.total;
+  const created = await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture('x:tweet:health-1', '昨晚睡眠 7.5 小时，早上体重 72.3 kg，跑步 30 分钟。', 'full'),
+      agentId: 'health'
+    }
+  });
+  assert.equal(created.status, 202);
+  assert.equal(created.data.agentId, 'health');
+
+  const analyzed = await waitStatus('x:tweet:health-1', ['ready']);
+  assert.equal(analyzed.agent_id, 'health');
+  assert.equal(analyzed.category_l1, 'inbox');
+  assert.equal(analyzed.analysis.local_only, true);
+  assert.equal(analyzed.analysis.metrics.length, 3);
+  const sleep = analyzed.analysis.metrics.find((metric) => metric.type === 'sleep');
+  assert.equal(sleep.label, '睡眠');
+  assert.equal(sleep.value, 7.5);
+  assert.equal(sleep.unit, '小时');
+  const weight = analyzed.analysis.metrics.find((metric) => metric.type === 'weight');
+  assert.equal(weight.value, 72.3);
+  assert.equal(weight.unit, 'kg');
+  const exercise = analyzed.analysis.metrics.find((metric) => metric.type === 'exercise');
+  assert.equal(exercise.value, 30);
+  assert.equal(exercise.unit, '分钟');
+  assert.ok(analyzed.tags.includes('健康'));
+  assert.match(analyzed.summary, /记录了 3 个健康指标/);
+
+  // 本地规则识别不调用模型，也不影响知识库统计。
+  assert.equal(llmCalls.length, llmBefore);
+  const healthStats = (await api('/api/status?agent_id=health')).data.stats;
+  assert.equal(healthStats.total, 1);
+  const knowledgeAfter = (await api('/api/status?agent_id=knowledge')).data.stats.total;
+  assert.equal(knowledgeAfter, knowledgeBefore);
+
+  const runs = await api('/api/runs?entry_id=' + encodeURIComponent('x:tweet:health-1'));
+  const healthRun = runs.data.items.find((run) => run.task === 'health');
+  assert.ok(healthRun);
+  assert.equal(healthRun.agent_id, 'health');
+  assert.equal(healthRun.status, 'done');
+  assert.equal(healthRun.prompt_version, 'health.local.v1');
+  assert.equal(healthRun.model, '');
+  assert.equal(healthRun.output.metric_count, 3);
+
+  await purgeEntry('x:tweet:health-1');
+});
+
+test('health assistant keeps records with no recognized metrics', async () => {
+  const created = await api('/ingest', {
+    method: 'POST',
+    body: {
+      ...capture('x:tweet:health-2', '今天状态一般，简单记录一下。', 'full'),
+      agentId: 'health'
+    }
+  });
+  assert.equal(created.status, 202);
+
+  const analyzed = await waitStatus('x:tweet:health-2', ['ready']);
+  assert.deepEqual(analyzed.analysis.metrics, []);
+  assert.equal(analyzed.analysis.local_only, true);
+  assert.match(analyzed.summary, /没有识别到可统计的指标/);
+  assert.deepEqual(analyzed.tags, ['健康']);
+
+  await purgeEntry('x:tweet:health-2');
 });
 
 test('re-sending the same id upgrades a saved entry', async () => {

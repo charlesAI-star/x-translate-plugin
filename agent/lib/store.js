@@ -671,6 +671,49 @@ export function applyTaskAnalysis(id, result) {
   return getEntry(id);
 }
 
+// 健康助手 v0 只保存本地识别出的指标；不覆盖标题，也不写知识分类。
+export function applyHealthAnalysis(id, result) {
+  const db = getDb();
+  const current = db
+    .prepare('SELECT e.*, c.title AS capture_title, c.text AS capture_text FROM entries e JOIN captures c ON c.id = e.id WHERE e.id = ?')
+    .get(String(id));
+  if (!current) throw new Error('条目不存在');
+  if (current.deleted_at) return null;
+
+  const now = nowIso();
+  const metrics = (Array.isArray(result.metrics) ? result.metrics : [])
+    .slice(0, 12)
+    .filter((metric) => metric && metric.type && Number.isFinite(Number(metric.value)))
+    .map((metric) => ({
+      type: String(metric.type),
+      label: String(metric.label || metric.type),
+      value: Number(metric.value),
+      unit: String(metric.unit || '')
+    }));
+  const tags = metrics.length
+    ? [...new Set(['健康', ...metrics.map((metric) => metric.label)])].slice(0, 8)
+    : ['健康'];
+  const summary = truncate(result.summary || '', 800);
+  const title = truncate(current.title || current.capture_title || firstLine(current.capture_text), 160);
+  const analysisJson = JSON.stringify({ metrics, local_only: true });
+
+  tx(() => {
+    db.prepare(`
+      UPDATE entries SET
+        title = ?, summary = ?, tags_json = ?, analysis_json = ?,
+        status = 'ready', processing_mode = 'full', error = NULL, updated_at = ?
+      WHERE id = ?
+    `).run(title, summary, JSON.stringify(tags), analysisJson, now, String(id));
+    recordEvent({
+      entryId: String(id),
+      type: 'analyze',
+      actor: 'agent',
+      payload: { agent_id: 'health', metric_count: metrics.length, local_only: true }
+    });
+  });
+  return getEntry(id);
+}
+
 export function applyEntryClassification(id, result) {
   const db = getDb();
   const current = db

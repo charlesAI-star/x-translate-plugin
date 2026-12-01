@@ -235,19 +235,19 @@ const DEFAULT_AGENTS = [
     id: 'health',
     name: '健康助手',
     domain: 'health',
-    description: '整理运动、睡眠和体检指标，给出趋势与可执行建议；不提供医疗诊断。',
-    enabled: 0,
+    description: '在本机整理运动、睡眠和体检指标，给出趋势与可执行建议；不提供医疗诊断。',
+    enabled: 1,
     scope: {
       accepts: ['运动记录', '睡眠记录', '体检指标', '身体感受'],
       rejects: ['医疗诊断', '用药处方']
     },
-    input_schema: { required: ['structured'], optional: ['text', 'source'] },
+    input_schema: { required: ['text'], optional: ['structured', 'source'] },
     output_schema: {
       version: 'health.v0',
-      fields: ['trends', 'anomalies', 'suggestions', 'questions']
+      fields: ['metrics', 'summary']
     },
     escalation: { conditions: ['low_confidence', 'needs_user'] },
-    prompt_version: '',
+    prompt_version: 'health.local.v1',
     sort_order: 2
   },
   {
@@ -297,7 +297,8 @@ export function getDb() {
 // 每个内置专家上线时只启用一次；之后即使 enabled 被改动也不会重复覆盖。
 const ENABLED_EXPERTS = [
   { id: 'idea', metaKey: 'idea_agent_v1', promptVersion: 'idea.v1' },
-  { id: 'task', metaKey: 'task_agent_v1', promptVersion: 'task.v1' }
+  { id: 'task', metaKey: 'task_agent_v1', promptVersion: 'task.v1' },
+  { id: 'health', metaKey: 'health_agent_v1', promptVersion: 'health.local.v1' }
 ];
 
 function enableBuiltinExpertsOnce() {
