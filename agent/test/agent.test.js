@@ -1254,6 +1254,75 @@ test('task review extracts action items and records a trace', async () => {
   await purgeEntry('x:tweet:task-1');
 });
 
+test('task items can be completed and stay completed after re-analysis', async () => {
+  const id = 'x:tweet:task-done-1';
+  const taskGroups = (brief) => [
+    ...(brief.groups?.overdue || []),
+    ...(brief.groups?.today || []),
+    ...(brief.groups?.upcoming || []),
+    ...(brief.groups?.unscheduled || [])
+  ];
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(id, '周五前完成部署，记得补测试，然后整理本周回顾。', 'full'),
+        agentId: 'task'
+      }
+    });
+    const analyzed = await waitStatus(id, ['ready']);
+    assert.equal(analyzed.analysis.tasks[0].done, false);
+
+    const beforeItems = taskGroups((await api('/api/assistant')).data.tasks.week).filter(
+      (item) => item.entry_id === id
+    );
+    assert.equal(beforeItems.length, 2);
+    const target = beforeItems.find((item) => item.index === 0);
+    assert.ok(target);
+
+    const completed = await api(`/api/entries/${encodeURIComponent(id)}/tasks/0/complete`, {
+      method: 'POST',
+      body: { done: true }
+    });
+    assert.equal(completed.status, 200);
+    assert.equal(completed.data.entry.analysis.tasks[0].done, true);
+    assert.ok(completed.data.entry.analysis.tasks[0].done_at);
+
+    const afterOverview = (await api('/api/assistant')).data;
+    const afterItems = taskGroups(afterOverview.tasks.week).filter((item) => item.entry_id === id);
+    assert.equal(afterItems.length, 1);
+    assert.equal(afterItems[0].title, '整理本周回顾');
+    assert.match(afterOverview.tasks.week.summary, /近 7 天完成 1 项/);
+
+    // 重新整理后，完成状态按标题和截止日期保留。
+    const reprocess = await api(`/api/entries/${encodeURIComponent(id)}/process`, {
+      method: 'POST',
+      body: { mode: 'full' }
+    });
+    assert.equal(reprocess.status, 200);
+    const reanalyzed = await waitStatus(id, ['ready']);
+    assert.equal(reanalyzed.analysis.tasks[0].done, true);
+    assert.ok(reanalyzed.analysis.tasks[0].done_at);
+
+    const invalid = await api(`/api/entries/${encodeURIComponent(id)}/tasks/9/complete`, {
+      method: 'POST',
+      body: { done: true }
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.data.error.code, 'bad_task_index');
+
+    const reopened = await api(`/api/entries/${encodeURIComponent(id)}/tasks/0/complete`, {
+      method: 'POST',
+      body: { done: false }
+    });
+    assert.equal(reopened.status, 200);
+    assert.equal(reopened.data.entry.analysis.tasks[0].done, false);
+    assert.equal(reopened.data.entry.analysis.tasks[0].done_at, null);
+  } finally {
+    await purgeEntry(id);
+  }
+});
+
 test('health assistant extracts metrics locally without calling the model', async () => {
   const llmBefore = llmCalls.length;
   const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats.total;

@@ -943,6 +943,21 @@
     return items.slice(0, 3);
   }
 
+  async function toggleTaskDone(entryId, index, done, button) {
+    if (button) button.disabled = true;
+    try {
+      const data = await api(`/api/entries/${encodeURIComponent(entryId)}/tasks/${index}/complete`, {
+        method: 'POST',
+        body: { done }
+      });
+      return data.entry;
+    } catch (err) {
+      if (button) button.disabled = false;
+      notifyError(err);
+      return null;
+    }
+  }
+
   function taskBriefSection(tasks) {
     const section = el('section', { class: 'assistant-tasks' });
     const head = el('div', { class: 'assistant-section-head' });
@@ -985,11 +1000,12 @@
           const metas = [TASK_PRIORITY_LABELS[item.priority] || '中优先级'];
           if (item.due) metas.push(item.due);
           if (item.entry_title) metas.push(item.entry_title);
-          list.append(
+          const row = el('div', { class: 'task-brief-item task-brief-item-row' });
+          row.append(
             el(
               'button',
               {
-                class: 'task-brief-item',
+                class: 'task-brief-open',
                 type: 'button',
                 onclick: () => openEntry(item.entry_id)
               },
@@ -997,6 +1013,22 @@
               el('span', { class: 'task-brief-meta muted small', text: metas.join(' · ') })
             )
           );
+          const doneBtn = el('button', {
+            class: 'task-done-btn',
+            type: 'button',
+            title: '标记完成',
+            'aria-label': `标记完成：${item.title}`,
+            text: '完成'
+          });
+          doneBtn.onclick = async () => {
+            const updated = await toggleTaskDone(item.entry_id, item.index, true, doneBtn);
+            if (updated) {
+              toast('已完成');
+              renderAssistantView();
+            }
+          };
+          row.append(doneBtn);
+          list.append(row);
         }
         group.append(list);
         if (count > 5) group.append(el('p', { class: 'muted small', text: `还有 ${count - 5} 项` }));
@@ -1921,7 +1953,8 @@
     return section;
   }
 
-  function taskSection(analysis) {
+  function taskSection(entry) {
+    const analysis = entry.analysis || {};
     const tasks = Array.isArray(analysis.tasks) ? analysis.tasks : [];
     const section = el('section', { class: 'detail-section task-detail' });
     const head = el('div', { class: 'expert-block-head' });
@@ -1933,8 +1966,24 @@
     }
     if (tasks.length) {
       const list = el('div', { class: 'task-list' });
-      for (const task of tasks) {
-        const row = el('div', { class: 'task-row' });
+      tasks.forEach((task, index) => {
+        const row = el('div', { class: `task-row ${task.done ? 'task-done' : ''}`.trim() });
+        const check = el('button', {
+          class: `task-check ${task.done ? 'done' : ''}`.trim(),
+          type: 'button',
+          title: task.done ? '恢复为未完成' : '标记完成',
+          'aria-label': task.done ? `恢复为未完成：${task.title}` : `标记完成：${task.title}`,
+          text: task.done ? '✓' : ''
+        });
+        check.onclick = async () => {
+          const updated = await toggleTaskDone(entry.id, index, !task.done, check);
+          if (updated) {
+            state.entry = updated;
+            renderEntryDetail();
+            if (state.view === 'assistant') renderAssistantView();
+          }
+        };
+        row.append(check);
         const main = el('div', { class: 'task-main' });
         main.append(el('strong', { text: task.title }));
         if (task.next_action) {
@@ -1950,7 +1999,7 @@
         }
         row.append(meta);
         list.append(row);
-      }
+      });
       section.append(list);
     }
     return section;
@@ -2157,7 +2206,7 @@
     }
 
     if (isTask && (Array.isArray(entry.analysis?.tasks) || entry.analysis?.review_summary)) {
-      body.append(taskSection(entry.analysis));
+      body.append(taskSection(entry));
     }
 
     if (isHealth && Array.isArray(entry.analysis?.metrics)) {

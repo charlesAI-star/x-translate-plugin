@@ -323,7 +323,12 @@ function taskBriefSummary(counts, weekly) {
   }
   if (counts.unscheduled) parts.push(`${counts.unscheduled} 项待安排`);
   if (weekly && counts.later) parts.push(`${counts.later} 项更晚到期`);
+  if (counts.done) parts.push(`近 7 天完成 ${counts.done} 项`);
   return `${parts.join('，')}。`;
+}
+
+function taskDoneKey(task) {
+  return `${String(task?.title || '').trim().replace(/\s+/g, ' ')}\u0000${normalizeTaskDue(task?.due)}`;
 }
 
 // 任务简报 v0：只读汇总所有已整理任务条目里的行动项。不调用模型、不写数据库。
@@ -331,6 +336,7 @@ export function getTaskBrief(now = new Date()) {
   const db = getDb();
   const today = formatDateLocal(now.toISOString());
   const weekEnd = addDaysToDateKey(today, 6);
+  const doneCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const rows = db
     .prepare(
       `SELECT id, title, analysis_json
@@ -340,29 +346,38 @@ export function getTaskBrief(now = new Date()) {
         ORDER BY updated_at DESC`
     )
     .all();
-  const seen = new Set();
-  const items = [];
+  const allItems = [];
   for (const row of rows) {
     const analysis = parseJson(row.analysis_json, {});
     const tasks = Array.isArray(analysis.tasks) ? analysis.tasks : [];
-    for (const raw of tasks) {
+    tasks.forEach((raw, index) => {
       const title = String(raw?.title || '').trim();
-      if (!title) continue;
-      const due = normalizeTaskDue(raw?.due);
-      // 同一条行动项可能被多条记录重复提取；保留最近更新的一条。
-      const dedupeKey = `${title}\u0000${due}`;
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
-      items.push({
+      if (!title) return;
+      allItems.push({
         entry_id: row.id,
         entry_title: row.title || '',
+        index,
         title: truncate(title, 160),
-        due,
+        due: normalizeTaskDue(raw?.due),
         priority: ['high', 'medium', 'low'].includes(raw?.priority) ? raw.priority : 'medium',
-        next_action: truncate(String(raw?.next_action || ''), 300)
+        next_action: truncate(String(raw?.next_action || ''), 300),
+        done: Boolean(raw?.done),
+        done_at: raw?.done_at || null
       });
-    }
+    });
   }
+  // 同一条行动项可能被多条记录重复提取；优先保留未完成的一条，否则保留最近更新的一条。
+  const byKey = new Map();
+  for (const item of allItems) {
+    const key = `${item.title}\u0000${item.due}`;
+    const existing = byKey.get(key);
+    if (!existing || (existing.done && !item.done)) byKey.set(key, item);
+  }
+  const unique = [...byKey.values()];
+  const items = unique.filter((item) => !item.done);
+  const doneRecent = unique.filter(
+    (item) => item.done && item.done_at && item.done_at >= doneCutoff
+  ).length;
 
   const overdue = items.filter((item) => item.due && item.due < today).sort(byDueThenPriority);
   const todayItems = items.filter((item) => item.due === today).sort(byPriorityThenDue);
@@ -375,6 +390,7 @@ export function getTaskBrief(now = new Date()) {
     today: todayItems.length,
     unscheduled: unscheduled.length,
     later,
+    done: doneRecent,
     total: items.length
   };
   const weekCounts = { ...dayCounts, upcoming: upcoming.length };
@@ -1180,15 +1196,25 @@ export function applyTaskAnalysis(id, result) {
   if (current.deleted_at) return null;
 
   const now = nowIso();
+  const previous = parseJson(current.analysis_json, {});
+  const doneAtByKey = new Map();
+  for (const task of Array.isArray(previous.tasks) ? previous.tasks : []) {
+    if (!task?.done) continue;
+    doneAtByKey.set(taskDoneKey(task), task.done_at || now);
+  }
   const title = truncate(result.title || current.title || current.capture_title || firstLine(current.capture_text), 160);
   const tasks = (Array.isArray(result.tasks) ? result.tasks : [])
     .slice(0, 10)
-    .map((task) => ({
-      title: truncate(String(task?.title || ''), 160),
-      due: truncate(String(task?.due || ''), 40),
-      priority: ['high', 'medium', 'low'].includes(task?.priority) ? task.priority : 'medium',
-      next_action: truncate(String(task?.next_action || ''), 300)
-    }))
+    .map((task) => {
+      const item = {
+        title: truncate(String(task?.title || ''), 160),
+        due: truncate(String(task?.due || ''), 40),
+        priority: ['high', 'medium', 'low'].includes(task?.priority) ? task.priority : 'medium',
+        next_action: truncate(String(task?.next_action || ''), 300)
+      };
+      const doneAt = doneAtByKey.get(taskDoneKey(item)) || null;
+      return { ...item, done: Boolean(doneAt), done_at: doneAt };
+    })
     .filter((task) => task.title);
   const analysisJson = JSON.stringify({
     tasks,
@@ -1214,6 +1240,47 @@ export function applyTaskAnalysis(id, result) {
       type: 'analyze',
       actor: 'agent',
       payload: { agent_id: 'task', task_count: tasks.length }
+    });
+  });
+  return getEntry(id);
+}
+
+// 任务完成 v0：用户手动勾选行动项，只更新 analysis_json，不调用模型。
+export function setTaskDone(id, index, done = true) {
+  const entry = getEntry(id);
+  if (!entry || entry.deleted_at) return null;
+  if (entry.agent_id !== 'task') {
+    const err = new Error('只有任务条目可以勾选行动项');
+    err.code = 'not_task';
+    throw err;
+  }
+  if (entry.status !== 'ready') {
+    const err = new Error('任务正在整理，请稍后再试');
+    err.code = 'not_ready';
+    throw err;
+  }
+  const analysis = entry.analysis && typeof entry.analysis === 'object' ? entry.analysis : {};
+  const tasks = Array.isArray(analysis.tasks) ? analysis.tasks : [];
+  const taskIndex = Number(index);
+  if (!Number.isInteger(taskIndex) || taskIndex < 0 || taskIndex >= tasks.length) {
+    const err = new Error('行动项不存在');
+    err.code = 'bad_task_index';
+    throw err;
+  }
+  const completed = Boolean(done);
+  const now = nowIso();
+  const nextTasks = tasks.map((task, current) =>
+    current === taskIndex ? { ...task, done: completed, done_at: completed ? now : null } : task
+  );
+  tx(() => {
+    getDb()
+      .prepare('UPDATE entries SET analysis_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify({ ...analysis, tasks: nextTasks }), now, String(id));
+    recordEvent({
+      entryId: String(id),
+      type: completed ? 'task_done' : 'task_reopen',
+      actor: 'user',
+      payload: { index: taskIndex, title: truncate(String(tasks[taskIndex]?.title || ''), 160) }
     });
   });
   return getEntry(id);
