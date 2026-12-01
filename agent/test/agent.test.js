@@ -1093,6 +1093,40 @@ test('cases group entries across experts and survive detach/purge', async () => 
   await purgeEntry('x:tweet:case-idea-1');
 });
 
+test('assistant overview aggregates inbox, cases and recent runs', async () => {
+  const created = await api('/ingest', {
+    method: 'POST',
+    body: capture('x:tweet:overview-1', '助理首页概览内容。', 'save')
+  });
+  assert.equal(created.status, 202);
+  const caseResult = await api('/api/cases', {
+    method: 'POST',
+    body: { title: '概览案例' }
+  });
+  const caseId = caseResult.data.case.id;
+  await api(`/api/cases/${caseId}/entries`, {
+    method: 'POST',
+    body: { entry_id: 'x:tweet:overview-1' }
+  });
+
+  const overview = await api('/api/assistant');
+  assert.equal(overview.status, 200);
+  const data = overview.data;
+  assert.ok(data.counts.cases >= 1);
+  assert.equal(typeof data.counts.today, 'number');
+  assert.ok(data.counts.runs7d >= 1);
+  assert.ok(Array.isArray(data.inbox));
+  assert.ok(Array.isArray(data.runs));
+  assert.ok(Array.isArray(data.recent));
+  const found = data.cases.find((item) => item.id === caseId);
+  assert.ok(found);
+  assert.equal(found.entry_count, 1);
+  assert.ok(data.recent.some((item) => item.id === 'x:tweet:overview-1'));
+
+  await purgeEntry('x:tweet:overview-1');
+  await api(`/api/cases/${caseId}`, { method: 'DELETE' });
+});
+
 test('re-sending the same id upgrades a saved entry', async () => {
   const result = await api('/ingest', {
     method: 'POST',
