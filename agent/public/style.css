@@ -1306,14 +1306,14 @@ button.run-trace-button:hover {
   gap: 5px;
 }
 
-.idea-head {
+.expert-block-head {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
 }
 
-.idea-head h4 {
+.expert-block-head h4 {
   margin: 0;
 }
 
@@ -1326,6 +1326,35 @@ button.run-trace-button:hover {
   font-size: 12px;
   color: var(--faint);
   letter-spacing: 0.04em;
+}
+
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.task-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.task-main {
+  min-width: 0;
+}
+
+.task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .original-text {

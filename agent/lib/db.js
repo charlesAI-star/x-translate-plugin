@@ -255,7 +255,7 @@ const DEFAULT_AGENTS = [
     name: '任务回顾管家',
     domain: 'task',
     description: '从内容中提取行动项、截止日期和提醒，汇总每日早报与每周回顾。',
-    enabled: 0,
+    enabled: 1,
     scope: {
       accepts: ['行动项', '截止日期', '项目进展', '周回顾'],
       rejects: ['纯知识摘录']
@@ -266,7 +266,7 @@ const DEFAULT_AGENTS = [
       fields: ['tasks', 'priorities', 'reminders', 'review_summary']
     },
     escalation: { conditions: ['needs_user'] },
-    prompt_version: '',
+    prompt_version: 'task.v1',
     sort_order: 3
   }
 ];
@@ -289,17 +289,26 @@ export function getDb() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_entries_agent ON entries(agent_id, status)');
   seedCategories(config);
   seedAgents();
-  enableIdeaAgentOnce();
+  enableBuiltinExpertsOnce();
   setMetaIfMissing('schema_version', '1');
   return db;
 }
 
-// 想法教练 v1 只启用一次；之后即使 enabled 被改动也不会重复覆盖。
-function enableIdeaAgentOnce() {
-  if (getMeta('idea_agent_v1')) return;
+// 每个内置专家上线时只启用一次；之后即使 enabled 被改动也不会重复覆盖。
+const ENABLED_EXPERTS = [
+  { id: 'idea', metaKey: 'idea_agent_v1', promptVersion: 'idea.v1' },
+  { id: 'task', metaKey: 'task_agent_v1', promptVersion: 'task.v1' }
+];
+
+function enableBuiltinExpertsOnce() {
   const database = getDb();
-  database.prepare("UPDATE agents SET enabled = 1, prompt_version = 'idea.v1', updated_at = ? WHERE id = 'idea'").run(nowIso());
-  setMeta('idea_agent_v1', '1');
+  for (const expert of ENABLED_EXPERTS) {
+    if (getMeta(expert.metaKey)) continue;
+    database
+      .prepare('UPDATE agents SET enabled = 1, prompt_version = ?, updated_at = ? WHERE id = ?')
+      .run(expert.promptVersion, nowIso(), expert.id);
+    setMeta(expert.metaKey, '1');
+  }
 }
 
 function ensureColumn(database, table, column, definition) {

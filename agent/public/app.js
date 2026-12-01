@@ -18,8 +18,15 @@
     cancelled: '已取消'
   };
   const MODE_LABELS = { save: '仅保存', classify: '仅整理', full: '完整分析' };
-  const TASK_LABELS = { save: '保存', classify: '整理分类', full: '完整分析', idea: '想法梳理' };
+  const TASK_LABELS = {
+    save: '保存',
+    classify: '整理分类',
+    full: '完整分析',
+    idea: '想法梳理',
+    task: '任务整理'
+  };
   const IDEA_STAGE_LABELS = { seed: '种子', exploring: '发散中', validating: '验证中', actionable: '可行动' };
+  const TASK_PRIORITY_LABELS = { high: '高优先级', medium: '中优先级', low: '低优先级' };
   const KNOWLEDGE_VIEWS = new Set(['entries', 'weekly', 'summaries', 'categories']);
   const KNOWLEDGE_AGENT = 'knowledge';
   const PHASE_LABELS = {
@@ -435,7 +442,10 @@
   }
 
   function modeLabel(entry) {
-    if ((entry.agent_id || KNOWLEDGE_AGENT) === 'idea' && entry.processing_mode !== 'save') return '想法整理';
+    const agentId = entry.agent_id || KNOWLEDGE_AGENT;
+    if (entry.processing_mode === 'save') return MODE_LABELS.save;
+    if (agentId === 'idea') return '想法整理';
+    if (agentId === 'task') return '任务整理';
     return MODE_LABELS[entry.processing_mode] || entry.processing_mode;
   }
 
@@ -1025,7 +1035,7 @@
 
   function ideaSection(analysis) {
     const section = el('section', { class: 'detail-section idea-detail' });
-    const head = el('div', { class: 'idea-head' });
+    const head = el('div', { class: 'expert-block-head' });
     head.append(el('h4', { text: '想法教练' }));
     if (analysis.stage) head.append(badge(IDEA_STAGE_LABELS[analysis.stage] || analysis.stage, 'cat'));
     section.append(head);
@@ -1045,6 +1055,41 @@
       for (const item of items) list.append(el('li', { text: item }));
       block.append(list);
       section.append(block);
+    }
+    return section;
+  }
+
+  function taskSection(analysis) {
+    const tasks = Array.isArray(analysis.tasks) ? analysis.tasks : [];
+    const section = el('section', { class: 'detail-section task-detail' });
+    const head = el('div', { class: 'expert-block-head' });
+    head.append(el('h4', { text: '任务回顾' }));
+    if (tasks.length) head.append(badge(`${tasks.length} 个行动项`, 'cat'));
+    section.append(head);
+    if (analysis.review_summary) {
+      section.append(el('p', { class: 'summary-text', text: analysis.review_summary }));
+    }
+    if (tasks.length) {
+      const list = el('div', { class: 'task-list' });
+      for (const task of tasks) {
+        const row = el('div', { class: 'task-row' });
+        const main = el('div', { class: 'task-main' });
+        main.append(el('strong', { text: task.title }));
+        if (task.next_action) {
+          main.append(el('div', { class: 'muted small', text: `下一步：${task.next_action}` }));
+        }
+        row.append(main);
+        const meta = el('div', { class: 'task-meta' });
+        if (task.due) meta.append(badge(`截止 ${task.due}`, 'mode'));
+        if (task.priority) {
+          meta.append(
+            badge(TASK_PRIORITY_LABELS[task.priority] || task.priority, task.priority === 'high' ? 'manual' : 'mode')
+          );
+        }
+        row.append(meta);
+        list.append(row);
+      }
+      section.append(list);
     }
     return section;
   }
@@ -1127,15 +1172,19 @@
     }
 
     const actions = el('div', { class: 'detail-actions' });
-    const isIdea = (entry.agent_id || KNOWLEDGE_AGENT) === 'idea';
+    const agentId = entry.agent_id || KNOWLEDGE_AGENT;
+    const isKnowledge = agentId === 'knowledge';
+    const isIdea = agentId === 'idea';
+    const isTask = agentId === 'task';
     if (!entry.deleted_at) {
       if (entry.status !== 'processing') {
-        if (isIdea) {
+        if (!isKnowledge) {
+          const noun = isTask ? '任务' : '想法';
           actions.append(
             el('button', {
               class: 'btn btn-primary btn-sm',
               type: 'button',
-              text: entry.status === 'ready' ? '重新整理想法' : '整理想法',
+              text: entry.status === 'ready' ? `重新整理${noun}` : `整理${noun}`,
               onclick: () => processEntry('full')
             })
           );
@@ -1209,10 +1258,14 @@
     }
     body.append(actions);
 
-    if (!entry.deleted_at && !isIdea) body.append(categoryEditor(entry));
+    if (!entry.deleted_at && isKnowledge) body.append(categoryEditor(entry));
 
     if (isIdea && entry.analysis?.refined_statement) {
       body.append(ideaSection(entry.analysis));
+    }
+
+    if (isTask && (Array.isArray(entry.analysis?.tasks) || entry.analysis?.review_summary)) {
+      body.append(taskSection(entry.analysis));
     }
 
     if (entry.summary) {

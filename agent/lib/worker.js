@@ -5,19 +5,24 @@ import {
   CLASSIFY_PROMPT_VERSION,
   IDEA_PROMPT_VERSION,
   PROMPT_VERSION,
+  TASK_PROMPT_VERSION,
   CLASSIFY_SCHEMA,
   IDEA_SCHEMA,
   IDEA_SYSTEM_PROMPT,
   SINGLE_SCHEMA,
   SYSTEM_PROMPT,
+  TASK_SCHEMA,
+  TASK_SYSTEM_PROMPT,
   classifyPrompt,
   ideaPrompt,
-  singlePrompt
+  singlePrompt,
+  taskPrompt
 } from './prompts.js';
 import {
   applyEntryAnalysis,
   applyEntryClassification,
   applyIdeaAnalysis,
+  applyTaskAnalysis,
   buildCategoryTree,
   createAgentRun,
   finishAgentRun,
@@ -28,6 +33,50 @@ import {
   setEntryProcessing,
   setEntrySaved
 } from './store.js';
+
+const SUPPORTED_AGENTS = ['knowledge', 'idea', 'task'];
+
+function expertRunTask(agentId, mode) {
+  if (agentId === 'idea') return { task: 'idea', promptVersion: IDEA_PROMPT_VERSION };
+  if (agentId === 'task') return { task: 'task', promptVersion: TASK_PROMPT_VERSION };
+  return {
+    task: mode,
+    promptVersion: mode === 'classify' ? CLASSIFY_PROMPT_VERSION : PROMPT_VERSION
+  };
+}
+
+function expertRequest(agentId, mode, capture) {
+  if (agentId === 'idea') {
+    return {
+      task: 'idea',
+      prompt: ideaPrompt({ capture }),
+      schema: IDEA_SCHEMA,
+      system: IDEA_SYSTEM_PROMPT
+    };
+  }
+  if (agentId === 'task') {
+    return {
+      task: 'task',
+      prompt: taskPrompt({ capture }),
+      schema: TASK_SCHEMA,
+      system: TASK_SYSTEM_PROMPT
+    };
+  }
+  const tree = buildCategoryTree();
+  return mode === 'classify'
+    ? {
+        task: 'classify',
+        prompt: classifyPrompt({ capture, tree }),
+        schema: CLASSIFY_SCHEMA,
+        system: SYSTEM_PROMPT
+      }
+    : {
+        task: 'single',
+        prompt: singlePrompt({ capture, tree }),
+        schema: SINGLE_SCHEMA,
+        system: SYSTEM_PROMPT
+      };
+}
 import { syncEntryMarkdown } from './markdown.js';
 import { sleep, truncate } from './util.js';
 
@@ -91,28 +140,20 @@ async function analyzeEntry(id) {
   const entry = getEntry(id);
   if (!entry || entry.deleted_at || entry.status !== 'pending') return;
   const agentId = entry.agent_id || 'knowledge';
-  // 未实现的专家暂时不处理；知识管家和想法教练共用同一个串行队列。
-  if (!['knowledge', 'idea'].includes(agentId)) return;
+  // 未实现的专家暂时不处理；已实现的专家共用同一个串行队列。
+  if (!SUPPORTED_AGENTS.includes(agentId)) return;
 
   const mode = entry.processing_mode || 'full';
-  const isIdea = agentId === 'idea';
-  const task = isIdea && mode !== 'save' ? 'idea' : mode;
+  const runTask = mode === 'save' ? { task: 'save', promptVersion: '' } : expertRunTask(agentId, mode);
   const config = loadConfig();
   const startedAt = Date.now();
   const run = createAgentRun({
     entryId: id,
     agentId,
-    task,
+    task: runTask.task,
     inputSummary: runInputSummary(entry),
     model: mode === 'save' ? '' : config.llm.model,
-    promptVersion:
-      mode === 'save'
-        ? ''
-        : isIdea
-          ? IDEA_PROMPT_VERSION
-          : mode === 'classify'
-            ? CLASSIFY_PROMPT_VERSION
-            : PROMPT_VERSION
+    promptVersion: runTask.promptVersion
   });
   const finish = (status, extra = {}) =>
     finishAgentRun(run.id, { status, durationMs: Date.now() - startedAt, ...extra });
@@ -146,17 +187,9 @@ async function analyzeEntry(id) {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
         const capture = captureFromEntry(entry);
-        const tree = isIdea ? null : buildCategoryTree();
-        const prompt = isIdea
-          ? ideaPrompt({ capture })
-          : mode === 'classify'
-            ? classifyPrompt({ capture, tree })
-            : singlePrompt({ capture, tree });
+        const request = expertRequest(agentId, mode, capture);
         const result = await llmJson({
-          task: isIdea ? 'idea' : mode === 'classify' ? 'classify' : 'single',
-          prompt,
-          schema: isIdea ? IDEA_SCHEMA : mode === 'classify' ? CLASSIFY_SCHEMA : SINGLE_SCHEMA,
-          system: isIdea ? IDEA_SYSTEM_PROMPT : SYSTEM_PROMPT,
+          ...request,
           timeoutMs: config.llm.timeoutMs,
           signal: controller.signal
         });
@@ -169,30 +202,36 @@ async function analyzeEntry(id) {
           finish('cancelled', { error: '条目已删除或状态已变化' });
           return;
         }
-        const applied = isIdea
-          ? applyIdeaAnalysis(id, result)
-          : mode === 'classify'
-            ? applyEntryClassification(id, result)
-            : applyEntryAnalysis(id, result);
+        const applied =
+          agentId === 'idea'
+            ? applyIdeaAnalysis(id, result)
+            : agentId === 'task'
+              ? applyTaskAnalysis(id, result)
+              : mode === 'classify'
+                ? applyEntryClassification(id, result)
+                : applyEntryAnalysis(id, result);
         if (!applied) {
           finish('cancelled', { error: '条目已删除或状态已变化' });
           return;
         }
-        finish('done', {
-          output: isIdea
-            ? {
-                title: result.title || '',
-                stage: result.stage || '',
-                tags: Array.isArray(result.tags) ? result.tags.slice(0, 8) : []
-              }
-            : {
-                title: result.title || '',
-                category_l1: result.category_l1 || '',
-                category_l2: result.category_l2 || '',
-                tags: Array.isArray(result.tags) ? result.tags.slice(0, 8) : [],
-                confidence: result.confidence ?? null
-              }
-        });
+        const tags = Array.isArray(result.tags) ? result.tags.slice(0, 8) : [];
+        const output =
+          agentId === 'idea'
+            ? { title: result.title || '', stage: result.stage || '', tags }
+            : agentId === 'task'
+              ? {
+                  title: result.title || '',
+                  task_count: Array.isArray(result.tasks) ? result.tasks.length : 0,
+                  tags
+                }
+              : {
+                  title: result.title || '',
+                  category_l1: result.category_l1 || '',
+                  category_l2: result.category_l2 || '',
+                  tags,
+                  confidence: result.confidence ?? null
+                };
+        finish('done', { output });
         try {
           syncEntryMarkdown(id);
         } catch (err) {
@@ -248,7 +287,7 @@ export function startWorker() {
   resetStaleProcessing();
   const rows = getDb()
     .prepare(
-      "SELECT id FROM entries WHERE status = 'pending' AND deleted_at IS NULL AND agent_id IN ('knowledge', 'idea')"
+      "SELECT id FROM entries WHERE status = 'pending' AND deleted_at IS NULL AND agent_id IN ('knowledge', 'idea', 'task')"
     )
     .all();
   for (const row of rows) enqueue(row.id);
