@@ -786,6 +786,43 @@ textarea:focus {
 
 /* Assistant home */
 
+.home-search-section {
+  margin: 0 0 14px;
+}
+
+.home-search-form {
+  display: flex;
+  gap: 8px;
+}
+
+.home-search-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-results {
+  margin-top: 4px;
+}
+
+.search-group {
+  margin-top: 18px;
+}
+
+.search-group h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.search-group .entry-card + .entry-card,
+.search-group .case-card + .case-card {
+  margin-top: 10px;
+}
+
+.search-note-body {
+  margin: 0;
+  line-height: 1.6;
+}
+
 .assistant-focus {
   margin: 4px 0 18px;
   padding: 14px 16px;
