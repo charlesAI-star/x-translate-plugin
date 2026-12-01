@@ -893,6 +893,10 @@ textarea:focus {
   margin-top: 10px;
 }
 
+.agent-actions {
+  margin-top: 12px;
+}
+
 .agent-runs {
   margin-top: 24px;
 }
@@ -1300,6 +1304,28 @@ button.run-trace-button:hover {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.idea-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.idea-head h4 {
+  margin: 0;
+}
+
+.idea-block {
+  margin-top: 14px;
+}
+
+.idea-block h5 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--faint);
+  letter-spacing: 0.04em;
 }
 
 .original-text {

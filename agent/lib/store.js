@@ -579,6 +579,49 @@ export function applyEntryAnalysis(id, analysis, options = {}) {
   return getEntry(id);
 }
 
+// 想法教练不写知识分类，只保存梳理结果；分类字段保持创建时的值。
+export function applyIdeaAnalysis(id, result) {
+  const db = getDb();
+  const current = db
+    .prepare('SELECT e.*, c.title AS capture_title, c.text AS capture_text FROM entries e JOIN captures c ON c.id = e.id WHERE e.id = ?')
+    .get(String(id));
+  if (!current) throw new Error('条目不存在');
+  if (current.deleted_at) return null;
+
+  const now = nowIso();
+  const title = truncate(result.title || current.title || current.capture_title || firstLine(current.capture_text), 160);
+  const analysisJson = JSON.stringify({
+    refined_statement: result.refined_statement || '',
+    assumptions: Array.isArray(result.assumptions) ? result.assumptions.slice(0, 8) : [],
+    questions: Array.isArray(result.questions) ? result.questions.slice(0, 8) : [],
+    next_steps: Array.isArray(result.next_steps) ? result.next_steps.slice(0, 8) : [],
+    stage: result.stage || 'seed'
+  });
+
+  tx(() => {
+    db.prepare(`
+      UPDATE entries SET
+        title = ?, summary = ?, tags_json = ?, analysis_json = ?,
+        status = 'ready', processing_mode = 'full', error = NULL, updated_at = ?
+      WHERE id = ?
+    `).run(
+      title,
+      truncate(result.summary || '', 800),
+      JSON.stringify(Array.isArray(result.tags) ? result.tags.slice(0, 8) : []),
+      analysisJson,
+      now,
+      String(id)
+    );
+    recordEvent({
+      entryId: String(id),
+      type: 'analyze',
+      actor: 'agent',
+      payload: { agent_id: 'idea', stage: result.stage || 'seed' }
+    });
+  });
+  return getEntry(id);
+}
+
 export function applyEntryClassification(id, result) {
   const db = getDb();
   const current = db

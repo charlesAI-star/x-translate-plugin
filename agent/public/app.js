@@ -18,7 +18,8 @@
     cancelled: '已取消'
   };
   const MODE_LABELS = { save: '仅保存', classify: '仅整理', full: '完整分析' };
-  const TASK_LABELS = { save: '保存', classify: '整理分类', full: '完整分析' };
+  const TASK_LABELS = { save: '保存', classify: '整理分类', full: '完整分析', idea: '想法梳理' };
+  const IDEA_STAGE_LABELS = { seed: '种子', exploring: '发散中', validating: '验证中', actionable: '可行动' };
   const KNOWLEDGE_VIEWS = new Set(['entries', 'weekly', 'summaries', 'categories']);
   const KNOWLEDGE_AGENT = 'knowledge';
   const PHASE_LABELS = {
@@ -55,6 +56,7 @@
     agents: [],
     pendingProposals: [],
     inboxCounts: null,
+    expert: '',
     expandedCategories: loadExpandedCategories(),
     knowledgeOpen: true,
     entry: null,
@@ -432,6 +434,11 @@
     return agent ? agent.name : id;
   }
 
+  function modeLabel(entry) {
+    if ((entry.agent_id || KNOWLEDGE_AGENT) === 'idea' && entry.processing_mode !== 'save') return '想法整理';
+    return MODE_LABELS[entry.processing_mode] || entry.processing_mode;
+  }
+
   function formatDuration(ms) {
     if (ms === null || ms === undefined) return '';
     if (ms < 1000) return `${Math.round(ms)} ms`;
@@ -560,6 +567,10 @@
     syncKnowledgeSection();
     $$('.nav-item').forEach((button) => button.classList.remove('active'));
     if (state.date) return;
+    if (state.view === 'expert') {
+      $$('.nav-item').find((button) => button.dataset.view === 'agents')?.classList.add('active');
+      return;
+    }
     if (state.view === 'entries') {
       if (state.deleted) {
         const target = $$('.nav-item').find((button) => button.dataset.deleted === '1');
@@ -888,7 +899,7 @@
     }
     if (entry.category_source === 'manual') top.append(badge('手动分类', 'manual'));
     if (entry.source?.type === 'note') top.append(badge('手动笔记', 'mode'));
-    top.append(badge(MODE_LABELS[entry.processing_mode] || entry.processing_mode, 'mode'));
+    top.append(badge(modeLabel(entry), 'mode'));
     card.append(top);
 
     card.append(el('h3', { text: entry.title || '未命名内容' }));
@@ -1012,6 +1023,32 @@
     return gallery;
   }
 
+  function ideaSection(analysis) {
+    const section = el('section', { class: 'detail-section idea-detail' });
+    const head = el('div', { class: 'idea-head' });
+    head.append(el('h4', { text: '想法教练' }));
+    if (analysis.stage) head.append(badge(IDEA_STAGE_LABELS[analysis.stage] || analysis.stage, 'cat'));
+    section.append(head);
+    if (analysis.refined_statement) {
+      section.append(el('p', { class: 'summary-text', text: analysis.refined_statement }));
+    }
+    const blocks = [
+      ['关键假设', analysis.assumptions],
+      ['值得追问', analysis.questions],
+      ['下一步', analysis.next_steps]
+    ];
+    for (const [label, items] of blocks) {
+      if (!Array.isArray(items) || !items.length) continue;
+      const block = el('div', { class: 'idea-block' });
+      block.append(el('h5', { text: label }));
+      const list = el('ul', { class: 'point-list' });
+      for (const item of items) list.append(el('li', { text: item }));
+      block.append(list);
+      section.append(block);
+    }
+    return section;
+  }
+
   function renderEntryDetail() {
     const entry = state.entry;
     if (!entry) return;
@@ -1038,7 +1075,7 @@
     badges.append(badge(agentName(entry.agent_id || KNOWLEDGE_AGENT), 'agent'));
     if (entry.category_source === 'manual') badges.append(badge('手动分类', 'manual'));
     if (entry.source?.type === 'note') badges.append(badge('手动笔记', 'mode'));
-    badges.append(badge(MODE_LABELS[entry.processing_mode] || entry.processing_mode, 'mode'));
+    badges.append(badge(modeLabel(entry), 'mode'));
     if (entry.deleted_at) badges.append(badge('已删除', 'status-failed'));
 
     const author = entry.source?.author_handle
@@ -1090,24 +1127,36 @@
     }
 
     const actions = el('div', { class: 'detail-actions' });
+    const isIdea = (entry.agent_id || KNOWLEDGE_AGENT) === 'idea';
     if (!entry.deleted_at) {
       if (entry.status !== 'processing') {
-        actions.append(
-          el('button', {
-            class: 'btn btn-primary btn-sm',
-            type: 'button',
-            text: entry.status === 'ready' ? '重新完整分析' : '完整分析',
-            onclick: () => processEntry('full')
-          })
-        );
-        actions.append(
-          el('button', {
-            class: 'btn btn-sm',
-            type: 'button',
-            text: '仅整理分类',
-            onclick: () => processEntry('classify')
-          })
-        );
+        if (isIdea) {
+          actions.append(
+            el('button', {
+              class: 'btn btn-primary btn-sm',
+              type: 'button',
+              text: entry.status === 'ready' ? '重新整理想法' : '整理想法',
+              onclick: () => processEntry('full')
+            })
+          );
+        } else {
+          actions.append(
+            el('button', {
+              class: 'btn btn-primary btn-sm',
+              type: 'button',
+              text: entry.status === 'ready' ? '重新完整分析' : '完整分析',
+              onclick: () => processEntry('full')
+            })
+          );
+          actions.append(
+            el('button', {
+              class: 'btn btn-sm',
+              type: 'button',
+              text: '仅整理分类',
+              onclick: () => processEntry('classify')
+            })
+          );
+        }
         if (entry.status === 'failed') {
           actions.append(
             el('button', {
@@ -1160,7 +1209,11 @@
     }
     body.append(actions);
 
-    if (!entry.deleted_at) body.append(categoryEditor(entry));
+    if (!entry.deleted_at && !isIdea) body.append(categoryEditor(entry));
+
+    if (isIdea && entry.analysis?.refined_statement) {
+      body.append(ideaSection(entry.analysis));
+    }
 
     if (entry.summary) {
       const section = el('section', { class: 'detail-section' });
@@ -1327,7 +1380,7 @@
     const metaItems = [
       ['条目 ID', entry.id],
       ['采集时间', fmtDate(entry.source?.captured_at)],
-      ['处理模式', MODE_LABELS[entry.processing_mode] || entry.processing_mode],
+      ['处理模式', modeLabel(entry)],
       ['分类来源', entry.category_source === 'manual' ? '手动' : '自动'],
       ['最近更新', fmtDate(entry.updated_at)],
       ['Markdown', entry.markdown_path || '尚未导出']
@@ -1667,6 +1720,18 @@
       })
     );
     card.append(meta);
+    if (agent.enabled) {
+      const actions = el('div', { class: 'agent-actions' });
+      actions.append(
+        el('button', {
+          class: 'btn btn-sm',
+          type: 'button',
+          text: '查看内容',
+          onclick: () => openExpert(agent.id)
+        })
+      );
+      card.append(actions);
+    }
     return card;
   }
 
@@ -1727,6 +1792,97 @@
       }
       section.append(list);
       content.append(section);
+    }
+  }
+
+  function openExpert(agentId) {
+    state.view = 'expert';
+    state.expert = agentId;
+    state.knowledgeOpen = false;
+    state.listDirty = false;
+    updateNav();
+    $('#topbar')?.classList.add('hidden');
+    renderExpertView(agentId);
+  }
+
+  async function renderExpertView(agentId) {
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+    content.append(el('div', { class: 'skeleton', style: 'height:140px' }));
+    const agent = state.agents.find((item) => item.id === agentId) || {
+      id: agentId,
+      name: agentName(agentId),
+      description: ''
+    };
+    let data;
+    try {
+      data = await api(`/api/entries?agent_id=${encodeURIComponent(agentId)}&limit=50&sort=newest`);
+    } catch (err) {
+      clear(content);
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '加载失败' }),
+          el('p', { text: err.message || '无法读取内容' })
+        )
+      );
+      return;
+    }
+    if (state.view !== 'expert' || state.expert !== agentId) return;
+    clear(content);
+    const total = Number(data.total || 0);
+    content.append(
+      el(
+        'div',
+        { class: 'page-head' },
+        el(
+          'div',
+          {},
+          el('h2', { text: agent.name }),
+          el('p', { text: agent.description || `${agent.name}的内容` })
+        ),
+        el(
+          'div',
+          { class: 'page-actions' },
+          el('button', {
+            class: 'btn btn-sm',
+            type: 'button',
+            text: '返回专家',
+            onclick: () => {
+              state.view = 'agents';
+              state.expert = '';
+              updateNav();
+              renderAgentsView();
+            }
+          })
+        )
+      )
+    );
+    content.append(el('p', { class: 'muted small', text: `共 ${total} 条内容。` }));
+    const items = data.items || [];
+    if (!items.length) {
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '这里还没有内容' }),
+          el('p', {
+            text:
+              agentId === 'idea'
+                ? '在采集页选择「想法教练」保存一条想法，梳理结果会出现在这里。'
+                : '在采集页新增内容后会出现在这里。'
+          })
+        )
+      );
+      return;
+    }
+    const list = el('div', { class: 'entry-list' });
+    for (const item of items) list.append(entryCard(item));
+    content.append(list);
+    if (total > items.length) {
+      content.append(el('p', { class: 'muted small', text: `只显示最近 ${items.length} 条，共 ${total} 条。` }));
     }
   }
 
@@ -2904,6 +3060,7 @@
       button.addEventListener('click', () => {
         const view = button.dataset.view || 'entries';
         state.view = view;
+        state.expert = '';
         state.knowledgeOpen = KNOWLEDGE_VIEWS.has(view);
         state.category = '';
         state.status = button.dataset.status || '';
@@ -3113,6 +3270,9 @@
           } else if (state.listDirty && state.view === 'inbox') {
             state.listDirty = false;
             renderInboxView();
+          } else if (state.listDirty && state.view === 'expert') {
+            state.listDirty = false;
+            renderExpertView(state.expert);
           }
         }
       });
