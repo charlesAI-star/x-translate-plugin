@@ -1466,6 +1466,105 @@ test('assistant brief assembles local task, idea and health context', async () =
   }
 });
 
+test('assistant weekly review aggregates local activity without calling the model', async () => {
+  const taskId = 'x:tweet:assistant-review-task-1';
+  const ideaId = 'x:tweet:assistant-review-idea-1';
+  const healthId = 'x:tweet:assistant-review-health-1';
+  let caseId = null;
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(taskId, '周五前完成部署，记得补测试。', 'full'),
+        agentId: 'task'
+      }
+    });
+    await waitStatus(taskId, ['ready']);
+    const completed = await api(`/api/entries/${encodeURIComponent(taskId)}/tasks/0/complete`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(completed.status, 200);
+
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(ideaId, '要落地的想法：先做最小个人助理。', 'full'),
+        agentId: 'idea'
+      }
+    });
+    await waitStatus(ideaId, ['ready']);
+
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(healthId, '昨晚睡眠 7.5 小时，体重 72.3 kg。', 'full'),
+        agentId: 'health'
+      }
+    });
+    await waitStatus(healthId, ['ready']);
+
+    const createdCase = await api('/api/cases', {
+      method: 'POST',
+      body: { title: '每周回顾案例标记', question: '回顾能否聚合案例变化？' }
+    });
+    assert.equal(createdCase.status, 201);
+    caseId = createdCase.data.case.id;
+    const note = await api(`/api/cases/${caseId}/notes`, {
+      method: 'POST',
+      body: { body: '这条案例笔记不应出现在回顾里。' }
+    });
+    assert.equal(note.status, 201);
+
+    const callsBefore = llmCalls.length;
+    const res = await api('/api/assistant/review');
+    assert.equal(res.status, 200);
+    assert.ok(res.data.generated_at);
+    const { review, markdown } = res.data;
+    assert.equal(review.local_only, true);
+    assert.equal(review.days, 7);
+    assert.ok(review.entries.count >= 3);
+    assert.ok(review.tasks.completed_count >= 1);
+    assert.ok(
+      review.tasks.items.some(
+        (item) => item.title === '完成任务回顾管家 v0' && item.entry_id === taskId
+      )
+    );
+    assert.ok(review.ideas.items.some((item) => item.entry_id === ideaId));
+    assert.ok(review.cases.items.some((item) => item.id === caseId && item.is_new));
+    assert.ok(review.cases.created_count >= 1);
+    assert.ok(review.cases.updated_count >= 1);
+    assert.ok(review.cases.notes_count >= 1);
+    assert.ok(review.health.metrics.some((metric) => metric.type === 'sleep'));
+
+    assert.match(markdown, /^# 每周回顾/);
+    assert.match(markdown, /## 概览/);
+    assert.match(markdown, /## 本周完成/);
+    assert.match(markdown, /完成任务回顾管家 v0/);
+    assert.match(markdown, /## 新想法/);
+    assert.match(markdown, /想法梳理标题/);
+    assert.match(markdown, /发散中/);
+    assert.match(markdown, /## 案例变化/);
+    assert.match(markdown, /每周回顾案例标记/);
+    assert.match(markdown, /## 健康趋势/);
+    assert.match(markdown, /睡眠/);
+    // 案例笔记和健康原文只留在本机，不进入回顾。
+    assert.doesNotMatch(markdown, /这条案例笔记不应出现在回顾里/);
+    assert.doesNotMatch(JSON.stringify(review), /这条案例笔记不应出现在回顾里/);
+    assert.doesNotMatch(markdown, /昨晚睡眠/);
+    // 回顾只做本地汇总，不调用模型。
+    assert.equal(llmCalls.length, callsBefore);
+
+    const overview = await api('/api/assistant');
+    assert.ok(overview.data.review?.tasks);
+  } finally {
+    if (caseId) await api(`/api/cases/${caseId}`, { method: 'DELETE' });
+    await purgeEntry(taskId);
+    await purgeEntry(ideaId);
+    await purgeEntry(healthId);
+  }
+});
+
 test('task review extracts action items and records a trace', async () => {
   const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats.total;
   const created = await api('/ingest', {

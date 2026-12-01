@@ -1325,6 +1325,119 @@
     }
   }
 
+  function weeklyReviewSection(review) {
+    const section = el('section', { class: 'assistant-weekly' });
+    const head = el('div', { class: 'assistant-section-head' });
+    head.append(el('h3', { text: '本周回顾' }));
+    const copyBtn = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: '复制回顾' });
+    copyBtn.onclick = () => copyAssistantReview(copyBtn);
+    head.append(el('div', { class: 'task-brief-actions' }, copyBtn));
+    section.append(head);
+
+    const tasks = review.tasks || {};
+    const ideas = review.ideas || {};
+    const cases = review.cases || {};
+    const runs = review.runs || {};
+    const parts = [
+      `完成 ${tasks.completed_count || 0} 个行动项`,
+      `新想法 ${ideas.count || 0} 个`,
+      `案例更新 ${cases.updated_count || 0} 个`
+    ];
+    if (runs.failed) parts.push(`专家失败 ${runs.failed} 次`);
+    section.append(
+      el('p', { class: 'task-brief-summary muted small', text: `近 ${review.days || 7} 天：${parts.join(' · ')}` })
+    );
+
+    const group = (label, items, renderItem, emptyText) => {
+      const box = el('div', { class: 'task-brief-group' });
+      box.append(el('h4', { text: label }));
+      const list = el('div', { class: 'task-brief-list' });
+      if (items.length) {
+        for (const item of items) list.append(renderItem(item));
+      } else {
+        list.append(el('p', { class: 'muted small', text: emptyText }));
+      }
+      box.append(list);
+      return box;
+    };
+
+    section.append(
+      group(
+        '本周完成',
+        (tasks.items || []).slice(0, 5),
+        (item) => {
+          const row = el('button', { class: 'task-brief-item', type: 'button' });
+          row.append(
+            el('span', { class: 'task-brief-title', text: item.title }),
+            el('span', { class: 'task-brief-meta muted small', text: item.entry_title || '' })
+          );
+          row.onclick = () => openEntry(item.entry_id);
+          return row;
+        },
+        '本周还没有勾选完成的行动项。'
+      )
+    );
+
+    if ((ideas.items || []).length) {
+      section.append(
+        group(
+          '新想法',
+          ideas.items.slice(0, 3),
+          (item) => {
+            const row = el('button', { class: 'task-brief-item', type: 'button' });
+            row.append(
+              el('span', { class: 'task-brief-title', text: item.title }),
+              el('span', { class: 'task-brief-meta muted small', text: item.stage_label || '待整理' })
+            );
+            row.onclick = () => openEntry(item.entry_id);
+            return row;
+          },
+          ''
+        )
+      );
+    }
+
+    if ((cases.items || []).length) {
+      section.append(
+        group(
+          '案例变化',
+          cases.items.slice(0, 3),
+          (item) => {
+            const row = el('button', { class: 'task-brief-item', type: 'button' });
+            row.append(
+              el('span', { class: 'task-brief-title', text: item.title }),
+              el('span', {
+                class: 'task-brief-meta muted small',
+                text: [item.is_new ? '本周新建' : '本周有更新', `${item.entry_count} 条记录`].join(' · ')
+              })
+            );
+            row.onclick = () => openCase(item.id);
+            return row;
+          },
+          ''
+        )
+      );
+    }
+
+    section.append(
+      el('p', { class: 'muted small', text: '只在本机汇总，不调用模型；案例笔记原文不会进入回顾。' })
+    );
+    return section;
+  }
+
+  async function copyAssistantReview(button) {
+    if (button) button.disabled = true;
+    try {
+      const data = await api('/api/assistant/review');
+      await writeClipboard(data.markdown);
+      toast('每周回顾已复制');
+    } catch (err) {
+      notifyError(err);
+    } finally {
+      if (button?.isConnected) button.disabled = false;
+    }
+  }
+
   function quickCaptureSection() {
     const section = el('section', { class: 'assistant-quick' });
     const head = el('div', { class: 'assistant-section-head' });
@@ -1613,6 +1726,8 @@
       );
     }
     content.append(tileRow);
+
+    if (data.review) content.append(weeklyReviewSection(data.review));
 
     const taskBrief = data.tasks;
     if (taskBrief?.day?.counts?.total) content.append(taskBriefSection(taskBrief));
