@@ -1523,6 +1523,9 @@ test('assistant weekly review aggregates local activity without calling the mode
     const { review, markdown } = res.data;
     assert.equal(review.local_only, true);
     assert.equal(review.days, 7);
+    assert.equal(review.compare.days, 7);
+    assert.ok(Number.isInteger(review.compare.tasks_completed));
+    assert.ok(review.compare.tasks_completed >= 1);
     assert.ok(review.entries.count >= 3);
     assert.ok(review.tasks.completed_count >= 1);
     assert.ok(
@@ -1539,6 +1542,7 @@ test('assistant weekly review aggregates local activity without calling the mode
 
     assert.match(markdown, /^# 每周回顾/);
     assert.match(markdown, /## 概览/);
+    assert.match(markdown, /较上周/);
     assert.match(markdown, /## 本周完成/);
     assert.match(markdown, /完成任务回顾管家 v0/);
     assert.match(markdown, /## 新想法/);
@@ -1557,7 +1561,37 @@ test('assistant weekly review aggregates local activity without calling the mode
 
     const overview = await api('/api/assistant');
     assert.ok(overview.data.review?.tasks);
+
+    // 对比统计上一个 7 天窗口：把一条完成记录挪到 8 天前，差值应减少 1。
+    const previousTaskId = 'x:tweet:assistant-review-task-prev-1';
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(previousTaskId, '上周完成的任务，用于验证对比。', 'full'),
+        agentId: 'task'
+      }
+    });
+    await waitStatus(previousTaskId, ['ready']);
+    await api(`/api/entries/${encodeURIComponent(previousTaskId)}/tasks/0/complete`, {
+      method: 'POST',
+      body: {}
+    });
+    const previousRow = getDb()
+      .prepare('SELECT analysis_json FROM entries WHERE id = ?')
+      .get(previousTaskId);
+    const previousAnalysis = JSON.parse(previousRow.analysis_json);
+    previousAnalysis.tasks[0].done_at = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    getDb()
+      .prepare('UPDATE entries SET analysis_json = ? WHERE id = ?')
+      .run(JSON.stringify(previousAnalysis), previousTaskId);
+    const compared = await api('/api/assistant/review');
+    assert.equal(compared.data.review.tasks.completed_count, review.tasks.completed_count);
+    assert.equal(
+      compared.data.review.compare.tasks_completed,
+      review.compare.tasks_completed - 1
+    );
   } finally {
+    await purgeEntry('x:tweet:assistant-review-task-prev-1');
     if (caseId) await api(`/api/cases/${caseId}`, { method: 'DELETE' });
     await purgeEntry(taskId);
     await purgeEntry(ideaId);
