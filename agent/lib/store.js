@@ -283,6 +283,123 @@ export function getInbox(options = {}) {
   };
 }
 
+const TASK_PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
+
+function addDaysToDateKey(key, days) {
+  const [year, month, day] = key.split('-').map(Number);
+  return formatDateLocal(new Date(year, month - 1, day + days).toISOString());
+}
+
+function normalizeTaskDue(value) {
+  const match = String(value || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return '';
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+function byDueThenPriority(a, b) {
+  const byDue = String(a.due || '').localeCompare(String(b.due || ''));
+  if (byDue) return byDue;
+  return (TASK_PRIORITY_RANK[a.priority] ?? 1) - (TASK_PRIORITY_RANK[b.priority] ?? 1);
+}
+
+function byPriorityThenDue(a, b) {
+  const byPriority = (TASK_PRIORITY_RANK[a.priority] ?? 1) - (TASK_PRIORITY_RANK[b.priority] ?? 1);
+  if (byPriority) return byPriority;
+  return String(a.due || '').localeCompare(String(b.due || ''));
+}
+
+function taskBriefSummary(counts, weekly) {
+  const parts = [];
+  if (counts.overdue) parts.push(`${counts.overdue} 项已逾期`);
+  if (counts.today) parts.push(`${counts.today} 项今天到期`);
+  if (weekly && counts.upcoming) parts.push(`${counts.upcoming} 项未来 7 天到期`);
+  if (!counts.overdue && !counts.today && !(weekly && counts.upcoming)) {
+    parts.push(weekly ? '未来 7 天没有到期的行动项' : '今天没有到期的行动项');
+  }
+  if (counts.unscheduled) parts.push(`${counts.unscheduled} 项待安排`);
+  if (weekly && counts.later) parts.push(`${counts.later} 项更晚到期`);
+  return `${parts.join('，')}。`;
+}
+
+// 任务简报 v0：只读汇总所有已整理任务条目里的行动项。不调用模型、不写数据库。
+export function getTaskBrief(now = new Date()) {
+  const db = getDb();
+  const today = formatDateLocal(now.toISOString());
+  const weekEnd = addDaysToDateKey(today, 6);
+  const rows = db
+    .prepare(
+      `SELECT id, title, analysis_json
+        FROM entries
+        WHERE agent_id = 'task' AND deleted_at IS NULL AND status = 'ready'
+          AND analysis_json IS NOT NULL
+        ORDER BY updated_at DESC`
+    )
+    .all();
+  const seen = new Set();
+  const items = [];
+  for (const row of rows) {
+    const analysis = parseJson(row.analysis_json, {});
+    const tasks = Array.isArray(analysis.tasks) ? analysis.tasks : [];
+    for (const raw of tasks) {
+      const title = String(raw?.title || '').trim();
+      if (!title) continue;
+      const due = normalizeTaskDue(raw?.due);
+      // 同一条行动项可能被多条记录重复提取；保留最近更新的一条。
+      const dedupeKey = `${title}\u0000${due}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      items.push({
+        entry_id: row.id,
+        entry_title: row.title || '',
+        title: truncate(title, 160),
+        due,
+        priority: ['high', 'medium', 'low'].includes(raw?.priority) ? raw.priority : 'medium',
+        next_action: truncate(String(raw?.next_action || ''), 300)
+      });
+    }
+  }
+
+  const overdue = items.filter((item) => item.due && item.due < today).sort(byDueThenPriority);
+  const todayItems = items.filter((item) => item.due === today).sort(byPriorityThenDue);
+  const upcoming = items.filter((item) => item.due > today && item.due <= weekEnd).sort(byDueThenPriority);
+  const unscheduled = items.filter((item) => !item.due).sort(byPriorityThenDue);
+  const later = items.filter((item) => item.due > weekEnd).length;
+  const top = (list) => list.slice(0, 8);
+  const dayCounts = {
+    overdue: overdue.length,
+    today: todayItems.length,
+    unscheduled: unscheduled.length,
+    later,
+    total: items.length
+  };
+  const weekCounts = { ...dayCounts, upcoming: upcoming.length };
+  return {
+    day: {
+      date: today,
+      counts: dayCounts,
+      groups: { overdue: top(overdue), today: top(todayItems), unscheduled: top(unscheduled) },
+      summary: taskBriefSummary(dayCounts, false)
+    },
+    week: {
+      start: today,
+      end: weekEnd,
+      counts: weekCounts,
+      groups: {
+        overdue: top(overdue),
+        today: top(todayItems),
+        upcoming: top(upcoming),
+        unscheduled: top(unscheduled)
+      },
+      summary: taskBriefSummary(weekCounts, true)
+    }
+  };
+}
+
 export function getAssistantOverview() {
   const db = getDb();
   const inbox = getInbox({ limit: 5 });
@@ -307,6 +424,7 @@ export function getAssistantOverview() {
       failed: stats.byStatus.failed || 0
     },
     inbox: inbox.entries,
+    tasks: getTaskBrief(),
     cases: cases.slice(0, 5),
     runs: runs.items,
     recent: listEntries({ limit: 5, sort: 'updated' }).items
