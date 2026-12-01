@@ -1224,6 +1224,68 @@
     }
   }
 
+  function quickCaptureSection() {
+    const section = el('section', { class: 'assistant-quick' });
+    const head = el('div', { class: 'assistant-section-head' });
+    head.append(
+      el('h3', { text: '快速记录' }),
+      el('span', { class: 'muted small', text: '先写下来，稍后由专家整理。' })
+    );
+    section.append(head);
+    const form = el('form', { class: 'assistant-quick-form' });
+    const input = el('textarea', {
+      class: 'assistant-quick-input',
+      rows: '2',
+      placeholder: '记一条想法、任务或健康记录…',
+      'aria-label': '快速记录内容'
+    });
+    const expert = el('select', { class: 'assistant-quick-agent', 'aria-label': '选择负责专家' });
+    for (const [value, label] of [
+      ['auto', '助理推荐'],
+      ['knowledge', '知识管家'],
+      ['idea', '想法教练'],
+      ['task', '任务回顾管家'],
+      ['health', '健康助手']
+    ]) {
+      expert.append(el('option', { value, text: label }));
+    }
+    const submit = el('button', { class: 'btn btn-primary btn-sm', type: 'submit', text: '记录' });
+    form.append(input, el('div', { class: 'assistant-quick-actions' }, expert, submit));
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) {
+        toast('先写点什么');
+        input.focus();
+        return;
+      }
+      submit.disabled = true;
+      try {
+        await api('/ingest', {
+          method: 'POST',
+          body: {
+            schema: 'xtr.capture/1',
+            id: crypto.randomUUID(),
+            capturedAt: new Date().toISOString(),
+            processingMode: 'full',
+            agentId: expert.value,
+            source: { platform: 'manual', type: 'note', url: '' },
+            content: { title: '', text, format: 'plain' },
+            links: [],
+            media: []
+          }
+        });
+        toast('已记录，正在整理');
+        renderAssistantView();
+      } catch (err) {
+        submit.disabled = false;
+        notifyError(err);
+      }
+    };
+    section.append(form);
+    return section;
+  }
+
   async function renderAssistantView() {
     const content = $('#content');
     if (!content) return;
@@ -1275,6 +1337,8 @@
         )
       )
     );
+
+    content.append(quickCaptureSection());
 
     const focus = el('section', { class: 'assistant-focus' });
     focus.append(el('h3', { text: '今日焦点' }));

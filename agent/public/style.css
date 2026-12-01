@@ -830,7 +830,8 @@ textarea:focus {
 
 .assistant-tasks,
 .assistant-ideas,
-.assistant-health {
+.assistant-health,
+.assistant-quick {
   margin: 4px 0 18px;
   padding: 14px 16px;
   border: 1px solid var(--line);
@@ -840,13 +841,34 @@ textarea:focus {
 
 .assistant-tasks .assistant-section-head,
 .assistant-ideas .assistant-section-head,
-.assistant-health .assistant-section-head {
+.assistant-health .assistant-section-head,
+.assistant-quick .assistant-section-head {
   margin: 0 0 4px;
 }
 
 .task-brief-actions {
   display: flex;
   gap: 6px;
+}
+
+.assistant-quick-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.assistant-quick-input {
+  width: 100%;
+  min-height: 54px;
+  resize: vertical;
+}
+
+.assistant-quick-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .task-brief-summary {
