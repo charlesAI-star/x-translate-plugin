@@ -1679,6 +1679,14 @@ button.run-trace-button:hover {
   margin-top: 14px;
 }
 
+.idea-followup-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
 .idea-block h5 {
   margin: 0 0 6px;
   font-size: 12px;

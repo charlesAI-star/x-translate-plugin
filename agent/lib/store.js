@@ -434,10 +434,17 @@ export function getIdeaFollowUps() {
         ORDER BY updated_at DESC`
     )
     .all();
+  const now = new Date().toISOString();
   const groups = IDEA_STAGE_ORDER.map(([stage, label]) => ({ stage, label, count: 0, items: [] }));
   const byStage = new Map(groups.map((group) => [group.stage, group]));
+  let hidden = 0;
   for (const row of rows) {
     const analysis = parseJson(row.analysis_json, {});
+    const followUp = analysis.follow_up && typeof analysis.follow_up === 'object' ? analysis.follow_up : {};
+    if (followUp.archived || (followUp.snoozed_until && followUp.snoozed_until > now)) {
+      hidden += 1;
+      continue;
+    }
     const stage = byStage.has(analysis.stage) ? analysis.stage : 'seed';
     const group = byStage.get(stage);
     group.count += 1;
@@ -459,16 +466,73 @@ export function getIdeaFollowUps() {
   }
   const counts = {
     total: groups.reduce((sum, group) => sum + group.count, 0),
+    hidden,
     ...Object.fromEntries(groups.map((group) => [group.stage, group.count]))
   };
   const parts = groups
     .filter((group) => group.count)
     .map((group) => `${group.count} 个${group.label}`);
+  const summary = counts.total
+    ? `共 ${counts.total} 个想法：${parts.join('，')}${hidden ? `；另有 ${hidden} 个已暂缓或归档` : ''}。`
+    : hidden
+      ? `另有 ${hidden} 个想法已暂缓或归档。`
+      : '还没有需要跟进的想法。';
   return {
     counts,
     groups,
-    summary: counts.total ? `共 ${counts.total} 个想法：${parts.join('，')}。` : '还没有需要跟进的想法。'
+    summary
   };
+}
+
+// 想法跟进处理 v0：暂缓、归档或恢复想法，只写 analysis_json，不调用模型。
+export function setIdeaFollowUp(id, action, { days = 7 } = {}) {
+  const entry = getEntry(id);
+  if (!entry || entry.deleted_at) return null;
+  if (entry.agent_id !== 'idea') {
+    const err = new Error('只有想法条目可以调整跟进状态');
+    err.code = 'not_idea';
+    throw err;
+  }
+  if (entry.status !== 'ready') {
+    const err = new Error('想法正在整理，请稍后再试');
+    err.code = 'not_ready';
+    throw err;
+  }
+  const normalized = String(action || '');
+  if (!['snooze', 'archive', 'restore'].includes(normalized)) {
+    const err = new Error('未知的跟进操作');
+    err.code = 'bad_action';
+    throw err;
+  }
+  const now = nowIso();
+  let followUp;
+  if (normalized === 'snooze') {
+    const span = Math.min(Math.max(Number(days) || 7, 1), 30);
+    followUp = {
+      archived: false,
+      snoozed_until: new Date(Date.now() + span * 24 * 60 * 60 * 1000).toISOString(),
+      updated_at: now
+    };
+  } else {
+    followUp = {
+      archived: normalized === 'archive',
+      snoozed_until: null,
+      updated_at: now
+    };
+  }
+  const analysis = entry.analysis && typeof entry.analysis === 'object' ? entry.analysis : {};
+  tx(() => {
+    getDb()
+      .prepare('UPDATE entries SET analysis_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify({ ...analysis, follow_up: followUp }), now, String(id));
+    recordEvent({
+      entryId: String(id),
+      type: 'idea_follow_up',
+      actor: 'user',
+      payload: { action: normalized, snoozed_until: followUp.snoozed_until }
+    });
+  });
+  return getEntry(id);
 }
 
 const HEALTH_METRIC_ORDER = [
@@ -1153,14 +1217,19 @@ export function applyIdeaAnalysis(id, result) {
   if (current.deleted_at) return null;
 
   const now = nowIso();
+  const previous = parseJson(current.analysis_json, {});
+  const followUp =
+    previous.follow_up && typeof previous.follow_up === 'object' ? previous.follow_up : null;
   const title = truncate(result.title || current.title || current.capture_title || firstLine(current.capture_text), 160);
-  const analysisJson = JSON.stringify({
+  const payload = {
     refined_statement: result.refined_statement || '',
     assumptions: Array.isArray(result.assumptions) ? result.assumptions.slice(0, 8) : [],
     questions: Array.isArray(result.questions) ? result.questions.slice(0, 8) : [],
     next_steps: Array.isArray(result.next_steps) ? result.next_steps.slice(0, 8) : [],
     stage: result.stage || 'seed'
-  });
+  };
+  if (followUp) payload.follow_up = followUp;
+  const analysisJson = JSON.stringify(payload);
 
   tx(() => {
     db.prepare(`
