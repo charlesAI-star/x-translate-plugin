@@ -958,6 +958,21 @@
     }
   }
 
+  async function updateTaskItem(entryId, index, fields, button) {
+    if (button) button.disabled = true;
+    try {
+      const data = await api(`/api/entries/${encodeURIComponent(entryId)}/tasks/${index}/update`, {
+        method: 'POST',
+        body: fields
+      });
+      return data.entry;
+    } catch (err) {
+      if (button) button.disabled = false;
+      notifyError(err);
+      return null;
+    }
+  }
+
   async function setIdeaFollowUpAction(entryId, action, button) {
     if (button) button.disabled = true;
     try {
@@ -2271,8 +2286,62 @@
             badge(TASK_PRIORITY_LABELS[task.priority] || task.priority, task.priority === 'high' ? 'manual' : 'mode')
           );
         }
+        const editBtn = el('button', {
+          class: 'btn btn-sm btn-ghost task-edit-btn',
+          type: 'button',
+          text: '编辑'
+        });
+        meta.append(editBtn);
         row.append(meta);
-        list.append(row);
+
+        const editor = el('div', { class: 'task-editor hidden' });
+        const dueInput = el('input', {
+          type: 'date',
+          class: 'task-editor-due',
+          value: task.due || '',
+          'aria-label': '截止日期'
+        });
+        const prioritySelect = el('select', {
+          class: 'select task-editor-priority',
+          'aria-label': '优先级'
+        });
+        for (const [value, label] of [
+          ['high', '高优先级'],
+          ['medium', '中优先级'],
+          ['low', '低优先级']
+        ]) {
+          const option = el('option', { value, text: label });
+          if ((task.priority || 'medium') === value) option.selected = true;
+          prioritySelect.append(option);
+        }
+        const save = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '保存' });
+        const cancel = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text: '取消' });
+        editor.append(
+          el('label', { class: 'task-editor-field' }, el('span', { text: '截止日期' }), dueInput),
+          el('label', { class: 'task-editor-field' }, el('span', { text: '优先级' }), prioritySelect),
+          save,
+          cancel
+        );
+        editBtn.onclick = () => {
+          editor.classList.toggle('hidden');
+          if (!editor.classList.contains('hidden')) dueInput.focus();
+        };
+        cancel.onclick = () => editor.classList.add('hidden');
+        save.onclick = async () => {
+          const updated = await updateTaskItem(
+            entry.id,
+            index,
+            { due: dueInput.value, priority: prioritySelect.value },
+            save
+          );
+          if (updated) {
+            toast('已保存');
+            state.entry = updated;
+            renderEntryDetail();
+            if (state.view === 'assistant') renderAssistantView();
+          }
+        };
+        list.append(row, editor);
       });
       section.append(list);
     }
