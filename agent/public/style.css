@@ -995,6 +995,7 @@ button.run-trace-button:hover {
 .badge.status-interrupted { background: var(--gray-soft); color: var(--muted); }
 .badge.mode { background: transparent; border: 1px solid var(--line); color: var(--faint); }
 .badge.cat { background: var(--accent-soft); color: var(--accent); }
+.badge.agent { background: var(--blue-soft); color: var(--blue); }
 .badge.manual { background: var(--red-soft); color: var(--red); }
 
 .tag-row {

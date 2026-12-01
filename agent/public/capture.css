@@ -413,12 +413,14 @@
   padding-top: 4px;
 }
 
-.capture-mode {
+.capture-mode,
+.capture-agent {
   width: 210px;
   flex: none;
 }
 
-.capture-mode select {
+.capture-mode select,
+.capture-agent select {
   width: 100%;
   border: 1px solid var(--line-strong);
   border-radius: 9px;
@@ -427,9 +429,14 @@
   outline: 0;
 }
 
-.capture-mode select:focus {
+.capture-mode select:focus,
+.capture-agent select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.capture-agent-hint {
+  margin: 8px 0 0;
 }
 
 .capture-save {
@@ -538,7 +545,8 @@
     align-items: stretch;
   }
 
-  .capture-mode {
+  .capture-mode,
+  .capture-agent {
     width: 100%;
   }
 
