@@ -54,6 +54,7 @@
     all: [],
     agents: [],
     pendingProposals: [],
+    inboxCounts: null,
     expandedCategories: loadExpandedCategories(),
     knowledgeOpen: true,
     entry: null,
@@ -329,10 +330,19 @@
 
   function applyStatus(data) {
     state.stats = data.stats;
+    state.inboxCounts = data.inbox || null;
     state.currentWeekly = data.currentWeekly;
     updateCounts();
     updateLlmStatus(data.llm);
     if (state.currentWeekly) startWeeklyPolling();
+  }
+
+  function updateInboxCount(total) {
+    const node = $('#count-inbox');
+    if (!node) return;
+    const value = Number(total) || 0;
+    node.textContent = String(value);
+    node.classList.toggle('hidden', !value);
   }
 
   async function refreshStatus() {
@@ -363,6 +373,7 @@
       node.textContent = String(proposals);
       node.classList.toggle('hidden', !proposals);
     }
+    updateInboxCount(state.inboxCounts?.total || 0);
   }
 
   function updateLlmStatus(llm) {
@@ -731,7 +742,121 @@
     );
   }
 
-  function entryCard(entry) {
+  /* Inbox view */
+
+  async function renderInboxView() {
+    const content = $('#content');
+    if (!content) return;
+    clear(content);
+    content.append(el('div', { class: 'skeleton', style: 'height:140px' }));
+    let data;
+    try {
+      data = await api('/api/inbox');
+    } catch (err) {
+      clear(content);
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '加载失败' }),
+          el('p', { text: err.message || '无法读取收件箱' })
+        )
+      );
+      return;
+    }
+    if (state.view !== 'inbox') return;
+    if (data.counts) {
+      state.inboxCounts = data.counts;
+      updateInboxCount(data.counts.total);
+    }
+    clear(content);
+
+    const entries = data.entries || [];
+    const proposals = data.proposals || [];
+    const entriesTotal = Number(data.entriesTotal ?? entries.length);
+    const summary = [
+      proposals.length ? `${proposals.length} 个提案` : '',
+      entriesTotal ? `${entriesTotal} 条待整理内容` : ''
+    ].filter(Boolean);
+
+    content.append(
+      el(
+        'div',
+        { class: 'page-head' },
+        el(
+          'div',
+          {},
+          el('h2', { text: '收件箱' }),
+          el('p', {
+            text: summary.length
+              ? `待你处理：${summary.join('、')}。`
+              : '所有专家的待处理内容和需要你决定的提案都会汇总到这里。'
+          })
+        )
+      )
+    );
+
+    if (!entries.length && !proposals.length) {
+      content.append(
+        el(
+          'div',
+          { class: 'empty' },
+          el('h3', { text: '收件箱是空的' }),
+          el('p', { text: '新内容整理完或提案处理完后，这里会自动清空。' })
+        )
+      );
+      return;
+    }
+
+    if (proposals.length) {
+      content.append(
+        el(
+          'div',
+          { class: 'page-head', style: 'margin-top:8px' },
+          el(
+            'div',
+            {},
+            el('h2', { text: '待审批' }),
+            el('p', { text: '一级分类调整等高风险操作需要你确认后才会执行。' })
+          )
+        )
+      );
+      const list = el('div', { class: 'proposal-list' });
+      for (const proposal of proposals) list.append(proposalCard(proposal));
+      content.append(list);
+    }
+
+    if (entries.length) {
+      const byAgent = (data.byAgent || [])
+        .map((item) => `${agentName(item.agent_id)} ${item.count} 条`)
+        .join(' · ');
+      content.append(
+        el(
+          'div',
+          { class: 'page-head', style: 'margin-top:26px' },
+          el(
+            'div',
+            {},
+            el('h2', { text: '待整理内容' }),
+            el('p', { text: byAgent || '等待各专家处理的内容。' })
+          )
+        )
+      );
+      const list = el('div', { class: 'entry-list' });
+      for (const item of entries) list.append(entryCard(item, { showAgent: true }));
+      content.append(list);
+      if (entriesTotal > entries.length) {
+        content.append(
+          el('p', {
+            class: 'muted small',
+            text: `只显示最近 ${entries.length} 条，共 ${entriesTotal} 条。`
+          })
+        );
+      }
+    }
+  }
+
+  function entryCard(entry, options = {}) {
     const card = el('article', {
       class: 'entry-card',
       tabindex: '0',
@@ -748,6 +873,9 @@
 
     const top = el('div', { class: 'entry-card-top' });
     top.append(statusBadge(entry.status));
+    if (options.showAgent) {
+      top.append(badge(agentName(entry.agent_id || KNOWLEDGE_AGENT), 'agent'));
+    }
     if (entry.category_l1_name && entry.category_l1 !== 'inbox') {
       top.append(
         badge(
@@ -2231,6 +2359,7 @@
       await refreshCategories();
       await refreshStatus();
       if (state.view === 'weekly') renderWeeklyView();
+      else if (state.view === 'inbox') renderInboxView();
       const dialog = $('#weekly-dialog');
       if (dialog?.open) {
         const runId = dialog.dataset.runId;
@@ -2791,6 +2920,7 @@
         updateNav();
         $('#topbar')?.classList.toggle('hidden', view !== 'entries');
         if (view === 'entries') loadEntries();
+        else if (view === 'inbox') renderInboxView();
         else if (view === 'weekly') renderWeeklyView();
         else if (view === 'summaries') renderSummariesView();
         else if (view === 'categories') renderCategoriesView();
@@ -2808,6 +2938,7 @@
       refreshStatus().catch(notifyError);
       refreshCategories().catch(notifyError);
       if (state.view === 'entries') loadEntries();
+      else if (state.view === 'inbox') renderInboxView();
       else if (state.view === 'weekly') renderWeeklyView();
       else if (state.view === 'summaries') renderSummariesView();
       else if (state.view === 'categories') renderCategoriesView();
@@ -2979,6 +3110,9 @@
           if (state.listDirty && state.view === 'entries') {
             state.listDirty = false;
             loadEntries();
+          } else if (state.listDirty && state.view === 'inbox') {
+            state.listDirty = false;
+            renderInboxView();
           }
         }
       });
@@ -3033,7 +3167,8 @@
       } else {
         loadEntries();
       }
-    } else if (state.view === 'weekly') renderWeeklyView();
+    } else if (state.view === 'inbox') renderInboxView();
+    else if (state.view === 'weekly') renderWeeklyView();
     else if (state.view === 'summaries') renderSummariesView();
     else if (state.view === 'categories') renderCategoriesView();
     else if (state.view === 'agents') renderAgentsView();
