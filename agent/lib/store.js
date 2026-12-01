@@ -455,6 +455,97 @@ export function getIdeaFollowUps() {
   };
 }
 
+const HEALTH_METRIC_ORDER = [
+  ['sleep', '睡眠', '小时', 1],
+  ['weight', '体重', 'kg', 1],
+  ['exercise', '运动', '分钟', 0],
+  ['distance', '距离', '公里', 1],
+  ['steps', '步数', '步', 0],
+  ['heart_rate', '心率', 'bpm', 0]
+];
+
+function roundMetric(value, digits) {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+function healthMetricSummary(metric) {
+  if (metric.type === 'weight') {
+    const change =
+      metric.change == null || metric.change === 0
+        ? ''
+        : `，较上次 ${metric.change > 0 ? '+' : ''}${metric.change} ${metric.unit}`;
+    return `${metric.label} ${metric.latest} ${metric.unit}${change}`;
+  }
+  if (metric.type === 'exercise' || metric.type === 'steps' || metric.type === 'distance') {
+    return `${metric.label}共 ${metric.total} ${metric.unit}`;
+  }
+  return `${metric.label}平均 ${metric.average} ${metric.unit}`;
+}
+
+// 健康趋势 v0：只在本机汇总最近 30 天的健康指标，不调用模型、不发送原文。
+export function getHealthTrends() {
+  const monthSince = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const weekSince = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const rows = getDb()
+    .prepare(
+      `SELECT id, analysis_json, created_at
+        FROM entries
+        WHERE agent_id = 'health' AND deleted_at IS NULL AND status = 'ready'
+          AND analysis_json IS NOT NULL AND created_at >= ?
+        ORDER BY created_at ASC`
+    )
+    .all(monthSince);
+  const points = [];
+  for (const row of rows) {
+    const analysis = parseJson(row.analysis_json, {});
+    for (const metric of Array.isArray(analysis.metrics) ? analysis.metrics : []) {
+      const value = Number(metric?.value);
+      if (!metric?.type || !Number.isFinite(value)) continue;
+      points.push({ type: String(metric.type), value, at: row.created_at, entry_id: row.id });
+    }
+  }
+  const build = (list, days, since) => {
+    const entryIds = new Set(list.map((point) => point.entry_id));
+    const metrics = [];
+    for (const [type, label, unit, digits] of HEALTH_METRIC_ORDER) {
+      const values = list.filter((point) => point.type === type);
+      if (!values.length) continue;
+      const numbers = values.map((point) => point.value);
+      const latest = values[values.length - 1];
+      const metric = {
+        type,
+        label,
+        unit,
+        count: values.length,
+        average: roundMetric(numbers.reduce((sum, value) => sum + value, 0) / numbers.length, digits),
+        latest: roundMetric(latest.value, digits),
+        latest_entry_id: latest.entry_id,
+        latest_at: latest.at
+      };
+      if (type === 'exercise' || type === 'steps' || type === 'distance') {
+        metric.total = roundMetric(numbers.reduce((sum, value) => sum + value, 0), digits);
+      }
+      if (type === 'weight') {
+        metric.change =
+          values.length >= 2 ? roundMetric(latest.value - values[values.length - 2].value, 1) : null;
+      }
+      metrics.push(metric);
+    }
+    return { days, since, entries: entryIds.size, metrics };
+  };
+  const week = build(points.filter((point) => point.at >= weekSince), 7, weekSince);
+  const month = build(points, 30, monthSince);
+  return {
+    local_only: true,
+    week,
+    month,
+    summary: week.metrics.length
+      ? `近 7 天有 ${week.entries} 条健康记录：${week.metrics.map(healthMetricSummary).join('，')}。`
+      : '近 7 天还没有可统计的健康记录。'
+  };
+}
+
 export function getAssistantOverview() {
   const db = getDb();
   const inbox = getInbox({ limit: 5 });
@@ -481,6 +572,7 @@ export function getAssistantOverview() {
     inbox: inbox.entries,
     tasks: getTaskBrief(),
     ideas: getIdeaFollowUps(),
+    health: getHealthTrends(),
     cases: cases.slice(0, 5),
     runs: runs.items,
     recent: listEntries({ limit: 5, sort: 'updated' }).items
