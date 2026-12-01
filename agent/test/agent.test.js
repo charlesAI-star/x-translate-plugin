@@ -712,6 +712,61 @@ test('knowledge runs are traced and exposed on entry detail', async () => {
   assert.equal((await api('/api/runs/run_missing')).status, 404);
 });
 
+test('ingest rejects unknown or disabled experts', async () => {
+  const disabled = await api('/ingest', {
+    method: 'POST',
+    body: { ...capture('x:tweet:agent-disabled-1', '想法内容', 'save'), agentId: 'idea' }
+  });
+  assert.equal(disabled.status, 400);
+  assert.equal(disabled.data.error.code, 'agent_disabled');
+
+  const unknown = await api('/ingest', {
+    method: 'POST',
+    body: { ...capture('x:tweet:agent-unknown-1', '未知内容', 'save'), agentId: 'nope' }
+  });
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.data.error.code, 'unknown_agent');
+});
+
+test('entries are scoped to their expert and default to knowledge', async () => {
+  const columns = getDb().prepare('PRAGMA table_info(entries)').all().map((row) => row.name);
+  assert.ok(columns.includes('agent_id'));
+
+  const before = (await api('/api/status')).data.stats;
+  const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats;
+
+  const created = await api('/ingest', {
+    method: 'POST',
+    body: capture('x:tweet:agent-scope-1', '专家范围测试内容。', 'save')
+  });
+  assert.equal(created.status, 202);
+  assert.equal(created.data.agentId, 'knowledge');
+  const saved = await entry('x:tweet:agent-scope-1');
+  assert.equal(saved.agent_id, 'knowledge');
+
+  // 模拟未来某个专家的条目，验证列表和统计的范围隔离。
+  getDb().prepare("UPDATE entries SET agent_id = 'idea' WHERE id = ?").run('x:tweet:agent-scope-1');
+
+  const knowledgeList = await api('/api/entries?agent_id=knowledge&limit=100');
+  assert.ok(!knowledgeList.data.items.some((item) => item.id === 'x:tweet:agent-scope-1'));
+  const ideaList = await api('/api/entries?agent_id=idea');
+  assert.ok(ideaList.data.items.some((item) => item.id === 'x:tweet:agent-scope-1'));
+
+  const globalAfter = (await api('/api/status')).data.stats;
+  const knowledgeAfter = (await api('/api/status?agent_id=knowledge')).data.stats;
+  const ideaStats = (await api('/api/status?agent_id=idea')).data.stats;
+  assert.equal(globalAfter.total, before.total + 1);
+  assert.equal(knowledgeAfter.total, knowledgeBefore.total);
+  assert.equal(ideaStats.total, 1);
+
+  const bootstrap = await api('/api/bootstrap?entries=1&agent_id=knowledge&limit=100');
+  assert.equal(bootstrap.status, 200);
+  assert.ok(!bootstrap.data.entries.items.some((item) => item.id === 'x:tweet:agent-scope-1'));
+  assert.equal(bootstrap.data.status.stats.total, knowledgeAfter.total);
+
+  await purgeEntry('x:tweet:agent-scope-1');
+});
+
 test('re-sending the same id upgrades a saved entry', async () => {
   const result = await api('/ingest', {
     method: 'POST',

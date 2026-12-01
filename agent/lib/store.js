@@ -14,7 +14,7 @@ const ENTRY_FROM = `
 function entrySelect(includeText) {
   return `
     SELECT
-      e.id, e.title, e.summary, e.category_l1, e.category_l2,
+      e.id, e.agent_id, e.title, e.summary, e.category_l1, e.category_l2,
       e.tags_json, e.analysis_json, e.status, e.processing_mode, e.error,
       e.category_source, e.category_updated_at, e.markdown_path,
       e.deleted_at, e.created_at, e.updated_at,
@@ -31,6 +31,7 @@ function rowToEntry(row, { full = false } = {}) {
   if (!row) return null;
   const entry = {
     id: row.id,
+    agent_id: row.agent_id || 'knowledge',
     title: row.title || row.capture_title || '',
     summary: row.summary || '',
     category_l1: row.category_l1,
@@ -126,6 +127,12 @@ export function listEntries(options = {}) {
   const includeDeleted = Boolean(options.deleted);
   where.push(includeDeleted ? 'e.deleted_at IS NOT NULL' : 'e.deleted_at IS NULL');
 
+  const agentId = toId(options.agentId);
+  if (agentId && agentId !== 'all') {
+    where.push('e.agent_id = ?');
+    params.push(agentId);
+  }
+
   const category = toId(options.category);
   if (category && category !== 'all') {
     const cat = getCategory(category);
@@ -196,14 +203,20 @@ export function listEntries(options = {}) {
   };
 }
 
-export function getStats() {
+export function getStats(options = {}) {
   const db = getDb();
+  const agentId = toId(options.agentId);
+  const scoped = Boolean(agentId) && agentId !== 'all';
+  const activeWhere = scoped ? 'deleted_at IS NULL AND agent_id = ?' : 'deleted_at IS NULL';
+  const activeParams = scoped ? [agentId] : [];
   const statusRows = db
-    .prepare('SELECT status, COUNT(*) AS c FROM entries WHERE deleted_at IS NULL GROUP BY status')
-    .all();
+    .prepare(`SELECT status, COUNT(*) AS c FROM entries WHERE ${activeWhere} GROUP BY status`)
+    .all(...activeParams);
   const byStatus = Object.fromEntries(statusRows.map((r) => [r.status, Number(r.c)]));
   const total = statusRows.reduce((sum, r) => sum + Number(r.c), 0);
-  const deleted = db.prepare('SELECT COUNT(*) AS c FROM entries WHERE deleted_at IS NOT NULL').get().c;
+  const deleted = db
+    .prepare(`SELECT COUNT(*) AS c FROM entries WHERE deleted_at IS NOT NULL${scoped ? ' AND agent_id = ?' : ''}`)
+    .get(...activeParams).c;
   const notes = db.prepare('SELECT COUNT(*) AS c FROM notes').get().c;
   const categories = db
     .prepare("SELECT level, COUNT(*) AS c FROM categories WHERE status = 'active' GROUP BY level")
@@ -223,8 +236,8 @@ export function getStats() {
       failed: byStatus.failed || 0
     },
     inbox: db
-      .prepare("SELECT COUNT(*) AS c FROM entries WHERE deleted_at IS NULL AND category_l1 = 'inbox'")
-      .get().c,
+      .prepare(`SELECT COUNT(*) AS c FROM entries WHERE ${activeWhere} AND category_l1 = 'inbox'`)
+      .get(...activeParams).c,
     categories: { l1: categoryCounts['1'] || 0, l2: categoryCounts['2'] || 0 },
     pendingProposals: Number(pendingProposals)
   };
@@ -398,7 +411,7 @@ export function markInterruptedAgentRuns() {
   return Number(result.changes || 0);
 }
 
-export function createEntryFromCapture(capture, mode = 'full') {
+export function createEntryFromCapture(capture, mode = 'full', agentId = 'knowledge') {
   const db = getDb();
   const now = nowIso();
   const title = capture.content.title || firstLine(capture.content.text);
@@ -406,11 +419,11 @@ export function createEntryFromCapture(capture, mode = 'full') {
   const status = processingMode === 'save' ? 'saved' : 'pending';
   db.prepare(`
     INSERT OR IGNORE INTO entries
-      (id, title, summary, category_l1, category_l2, tags_json, analysis_json,
+      (id, agent_id, title, summary, category_l1, category_l2, tags_json, analysis_json,
        status, processing_mode, error, category_source, category_updated_at,
        deleted_at, created_at, updated_at)
-    VALUES (?, ?, '', 'inbox', NULL, '[]', NULL, ?, ?, NULL, 'auto', NULL, NULL, ?, ?)
-  `).run(capture.id, title, status, processingMode, now, now);
+    VALUES (?, ?, ?, '', 'inbox', NULL, '[]', NULL, ?, ?, NULL, 'auto', NULL, NULL, ?, ?)
+  `).run(capture.id, agentId || 'knowledge', title, status, processingMode, now, now);
 }
 
 function firstLine(text) {
@@ -1433,7 +1446,7 @@ export function getAllEntriesForWeekly() {
       c.published_at, c.captured_at, c.language, c.title AS capture_title,
       c.text, c.truncated, c.links_json, c.quoted_json, c.media_json, c.thread_json
     FROM entries e JOIN captures c ON c.id = e.id
-    WHERE e.deleted_at IS NULL
+    WHERE e.deleted_at IS NULL AND e.agent_id = 'knowledge'
     ORDER BY COALESCE(c.published_at, c.captured_at) DESC
   `).all().map((row) => ({
     ...row,
@@ -1453,7 +1466,7 @@ export function getEntriesForCategory(l1Key, limit = 80) {
       c.source_type, c.source_url, c.author_name, c.author_handle,
       c.published_at, c.captured_at
     FROM entries e JOIN captures c ON c.id = e.id
-    WHERE e.deleted_at IS NULL AND e.category_l1 = ?
+    WHERE e.deleted_at IS NULL AND e.agent_id = 'knowledge' AND e.category_l1 = ?
     ORDER BY COALESCE(c.published_at, c.captured_at) DESC
     LIMIT ?
   `).all(String(l1Key), Math.min(500, Math.max(1, Number(limit) || 80))).map((row) => ({

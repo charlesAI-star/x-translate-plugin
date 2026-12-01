@@ -446,6 +446,7 @@ async function handleIngest(req, res) {
   const status = result.status === 'duplicate' ? 200 : 202;
   sendOk(res, {
     id: result.id,
+    agentId: result.agentId,
     status: result.status,
     processingMode: result.processingMode,
     message: result.message
@@ -569,14 +570,14 @@ async function handleUploadFile(req, res, pathname) {
   fs.createReadStream(file).pipe(res);
 }
 
-function statusPayload() {
+function statusPayload(agentId = '') {
   const config = loadConfig();
   const llm = checkLlm();
   const currentWeekly = store.getActiveWeeklyRun();
   return {
     service: config.serviceName || 'x-knowledge-agent',
     version: VERSION,
-    stats: store.getStats(),
+    stats: store.getStats({ agentId }),
     queue: getQueueStats(),
     llm: llm.ok ? { status: 'ok', provider: llm.provider, version: llm.version } : { status: 'unavailable', provider: llm.provider },
     weekly: {
@@ -596,8 +597,9 @@ function statusPayload() {
   };
 }
 
-async function handleStatus(req, res) {
-  sendOk(res, statusPayload());
+async function handleStatus(req, res, url) {
+  const query = parseQuery(url);
+  sendOk(res, statusPayload(query.agent_id));
 }
 
 function categoriesPayload() {
@@ -620,14 +622,16 @@ async function handleBootstrap(req, res, url) {
     return;
   }
   const query = parseQuery(url);
+  const agentId = query.agent_id || '';
   const payload = {
     session,
-    status: statusPayload(),
+    status: statusPayload(agentId),
     categories: categoriesPayload(),
     agents: store.listAgents()
   };
   if (query.entries === '1') {
     payload.entries = store.listEntries({
+      agentId,
       q: query.q,
       category: query.category,
       status: query.status,
@@ -644,6 +648,7 @@ async function handleBootstrap(req, res, url) {
 async function handleListEntries(req, res, url) {
   const query = parseQuery(url);
   const result = store.listEntries({
+    agentId: query.agent_id || '',
     q: query.q,
     category: query.category,
     status: query.status,
@@ -992,7 +997,7 @@ async function route(req, res) {
 
   if (method === 'GET' && pathname === '/api/settings') return handleGetSettings(req, res);
   if (method === 'POST' && pathname === '/api/settings/password') return handleSetPassword(req, res);
-  if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res);
+  if (method === 'GET' && pathname === '/api/status') return handleStatus(req, res, url);
   if (method === 'GET' && pathname === '/api/activity') return handleActivity(req, res, url);
   if (method === 'GET' && pathname === '/api/agents') return handleAgents(req, res);
   if (method === 'GET' && pathname === '/api/runs') return handleRuns(req, res, url);

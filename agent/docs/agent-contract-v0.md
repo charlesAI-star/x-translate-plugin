@@ -4,6 +4,7 @@
 
 当前实现：
 
+- `entries.agent_id`：每条内容归属一个专家，默认 `knowledge`；采集时可用可选字段 `agentId` 指定，但只接受已登记且已启用的专家。列表、状态统计和 bootstrap 支持 `agent_id` 过滤；worker 与每周分析只处理 `knowledge` 条目。
 - `agents`：登记 `id / name / domain / enabled / scope / input_schema / output_schema / escalation / prompt_version`。
 - `agent_runs`：记录 `entry_id / agent_id / task / status / input_summary / output / error / model / prompt_version / duration_ms`。
 - 接口：`GET /api/agents`、`GET /api/runs`、`GET /api/runs/:id`，条目详情附带最近 20 条 `agent_runs`。

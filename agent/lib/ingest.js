@@ -5,6 +5,7 @@ import { validateCapture } from './capture-schema.js';
 import {
   attachUploads,
   createEntryFromCapture,
+  getAgent,
   prepareEntryForRetry,
   upgradeEntryMode
 } from './store.js';
@@ -23,10 +24,11 @@ function modeMessage(mode) {
   return '已加入知识库，正在整理分析';
 }
 
-function duplicateResult(id, mode, upgraded) {
+function duplicateResult(id, mode, upgraded, agentId = 'knowledge') {
   return {
     ok: true,
     id,
+    agentId,
     status: upgraded ? 'queued' : 'duplicate',
     processingMode: mode,
     message: upgraded ? `已升级为${mode === 'full' ? '完整分析' : '整理分类'}` : '这条内容已经在知识库中'
@@ -63,34 +65,42 @@ export function ingestCapture(raw) {
   const capture = checked.capture;
   const config = loadConfig();
   const mode = capture.processingMode || config.processing.defaultMode || 'full';
+  const agentId = capture.agentId || 'knowledge';
+  const agent = getAgent(agentId);
+  if (!agent) {
+    return { ok: false, error: { code: 'unknown_agent', message: `未知的专家：${agentId}` } };
+  }
+  if (!agent.enabled) {
+    return { ok: false, error: { code: 'agent_disabled', message: `${agent.name} 尚未启用` } };
+  }
   const db = getDb();
 
   const existing = db.prepare('SELECT id FROM captures WHERE id = ?').get(capture.id);
   if (existing) {
-    const entry = db.prepare('SELECT id, status, processing_mode FROM entries WHERE id = ?').get(capture.id);
+    const entry = db.prepare('SELECT id, status, processing_mode, agent_id FROM entries WHERE id = ?').get(capture.id);
     if (!entry) {
-      createEntryFromCapture(capture, mode);
+      createEntryFromCapture(capture, mode, agentId);
       attachUploads(capture.id, uploadIdsFromCapture(capture));
       if (mode === 'save') syncSavedEntry(capture.id);
       else enqueue(capture.id);
-      return duplicateResult(capture.id, mode, true);
+      return duplicateResult(capture.id, mode, true, agentId);
     }
     if (entry.status === 'pending') {
       const upgraded = upgradeEntryMode(capture.id, mode);
       enqueue(capture.id);
-      return duplicateResult(capture.id, upgraded ? mode : entry.processing_mode, upgraded);
+      return duplicateResult(capture.id, upgraded ? mode : entry.processing_mode, upgraded, entry.agent_id || agentId);
     }
     if (entry.status === 'failed' && mode !== 'save') {
       if (prepareEntryForRetry(capture.id, mode)) {
         enqueue(capture.id);
-        return duplicateResult(capture.id, mode, true);
+        return duplicateResult(capture.id, mode, true, entry.agent_id || agentId);
       }
     }
     if (upgradeEntryMode(capture.id, mode)) {
       enqueue(capture.id);
-      return duplicateResult(capture.id, mode, true);
+      return duplicateResult(capture.id, mode, true, entry.agent_id || agentId);
     }
-    return duplicateResult(capture.id, mode, false);
+    return duplicateResult(capture.id, mode, false, entry.agent_id || agentId);
   }
 
   try {
@@ -130,17 +140,18 @@ export function ingestCapture(raw) {
     );
     if (Number(result.changes) > 0) {
       inserted = true;
-      createEntryFromCapture(capture, mode);
+      createEntryFromCapture(capture, mode, agentId);
       attachUploads(capture.id, uploadIdsFromCapture(capture));
     }
   });
 
-  if (!inserted) return duplicateResult(capture.id, mode, false);
+  if (!inserted) return duplicateResult(capture.id, mode, false, agentId);
   if (mode === 'save') syncSavedEntry(capture.id);
   else enqueue(capture.id);
   return {
     ok: true,
     id: capture.id,
+    agentId,
     status: mode === 'save' ? 'saved' : 'queued',
     processingMode: mode,
     message: modeMessage(mode)
