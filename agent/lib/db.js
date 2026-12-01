@@ -181,6 +181,7 @@ CREATE TABLE IF NOT EXISTS cases (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   question TEXT NOT NULL DEFAULT '',
+  conclusion TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'open',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -303,6 +304,7 @@ export function getDb() {
   ensureColumn(db, 'categories', 'fixed', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'captures', 'thread_json', 'TEXT');
   ensureColumn(db, 'captures', 'text_format', "TEXT NOT NULL DEFAULT 'plain'");
+  ensureColumn(db, 'cases', 'conclusion', "TEXT NOT NULL DEFAULT ''");
   db.exec('CREATE INDEX IF NOT EXISTS idx_entries_agent ON entries(agent_id, status)');
   seedCategories(config);
   seedAgents();

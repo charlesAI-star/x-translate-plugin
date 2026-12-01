@@ -1063,6 +1063,22 @@ test('cases group entries across experts and survive detach/purge', async () => 
     [...new Set(detail.data.case.entries.map((item) => item.agent_id))].sort(),
     ['idea', 'knowledge']
   );
+  assert.equal(detail.data.case.conclusion, '');
+
+  const concluded = await api(`/api/cases/${caseId}`, {
+    method: 'PATCH',
+    body: { conclusion: '目前看睡眠和任务完成率有相关性。' }
+  });
+  assert.equal(concluded.data.case.conclusion, '目前看睡眠和任务完成率有相关性。');
+  const brief = await api(`/api/cases/${caseId}/brief`);
+  assert.equal(brief.status, 200);
+  assert.equal(brief.data.case_id, caseId);
+  assert.match(brief.data.markdown, /# 案例：验证跨领域案例/);
+  assert.match(brief.data.markdown, /- 问题：健康和任务如何互相影响？/);
+  assert.match(brief.data.markdown, /## 结论\n\n目前看睡眠和任务完成率有相关性。/);
+  assert.match(brief.data.markdown, /## 知识管家（1 条）/);
+  assert.match(brief.data.markdown, /## 想法教练（1 条）/);
+  assert.match(brief.data.markdown, /案例里的想法内容/);
 
   const list = await api('/api/cases');
   const found = list.data.cases.find((item) => item.id === caseId);
@@ -1086,6 +1102,7 @@ test('cases group entries across experts and survive detach/purge', async () => 
   assert.equal(renamed.data.case.title, '更新后的案例');
 
   assert.equal((await api('/api/cases/case_missing')).status, 404);
+  assert.equal((await api('/api/cases/case_missing/brief')).status, 404);
   assert.equal((await api('/api/cases/case_missing', { method: 'DELETE' })).status, 404);
 
   await purgeEntry('x:tweet:case-knowledge-1');
