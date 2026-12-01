@@ -1576,6 +1576,91 @@ test('task items can be completed and stay completed after re-analysis', async (
   }
 });
 
+test('task items can be rescheduled and keep edits after re-analysis', async () => {
+  const id = 'x:tweet:task-edit-1';
+  const knowledgeId = 'x:tweet:task-edit-not-task-1';
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: {
+        ...capture(id, '周五前完成部署，记得补测试，然后整理本周回顾。', 'full'),
+        agentId: 'task'
+      }
+    });
+    await waitStatus(id, ['ready']);
+
+    const callsBefore = llmCalls.length;
+    const updated = await api(`/api/entries/${encodeURIComponent(id)}/tasks/0/update`, {
+      method: 'POST',
+      body: { due: '2026-12-20', priority: 'low' }
+    });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.data.entry.analysis.tasks[0].due, '2026-12-20');
+    assert.equal(updated.data.entry.analysis.tasks[0].priority, 'low');
+    assert.ok(updated.data.entry.analysis.tasks[0].edited_at);
+    assert.equal(llmCalls.length, callsBefore);
+
+    await api(`/api/entries/${encodeURIComponent(id)}/tasks/0/complete`, {
+      method: 'POST',
+      body: { done: true }
+    });
+
+    const badDue = await api(`/api/entries/${encodeURIComponent(id)}/tasks/0/update`, {
+      method: 'POST',
+      body: { due: '2026-02-30' }
+    });
+    assert.equal(badDue.status, 400);
+    assert.equal(badDue.data.error.code, 'bad_due');
+
+    const badPriority = await api(`/api/entries/${encodeURIComponent(id)}/tasks/0/update`, {
+      method: 'POST',
+      body: { priority: 'urgent' }
+    });
+    assert.equal(badPriority.status, 400);
+    assert.equal(badPriority.data.error.code, 'bad_priority');
+
+    const noFields = await api(`/api/entries/${encodeURIComponent(id)}/tasks/0/update`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(noFields.status, 400);
+    assert.equal(noFields.data.error.code, 'no_fields');
+
+    // 重新整理后，手动改过的截止日期、优先级和完成状态都保留。
+    const reprocess = await api(`/api/entries/${encodeURIComponent(id)}/process`, {
+      method: 'POST',
+      body: { mode: 'full' }
+    });
+    assert.equal(reprocess.status, 200);
+    const reanalyzed = await waitStatus(id, ['ready']);
+    assert.equal(reanalyzed.analysis.tasks[0].due, '2026-12-20');
+    assert.equal(reanalyzed.analysis.tasks[0].priority, 'low');
+    assert.ok(reanalyzed.analysis.tasks[0].edited_at);
+    assert.equal(reanalyzed.analysis.tasks[0].done, true);
+
+    const cleared = await api(`/api/entries/${encodeURIComponent(id)}/tasks/0/update`, {
+      method: 'POST',
+      body: { due: '' }
+    });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.data.entry.analysis.tasks[0].due, '');
+
+    await api('/ingest', {
+      method: 'POST',
+      body: capture(knowledgeId, '不是任务的内容。', 'save')
+    });
+    const notTask = await api(`/api/entries/${encodeURIComponent(knowledgeId)}/tasks/0/update`, {
+      method: 'POST',
+      body: { due: '2026-12-20' }
+    });
+    assert.equal(notTask.status, 400);
+    assert.equal(notTask.data.error.code, 'not_task');
+  } finally {
+    await purgeEntry(id);
+    await purgeEntry(knowledgeId);
+  }
+});
+
 test('health assistant extracts metrics locally without calling the model', async () => {
   const llmBefore = llmCalls.length;
   const knowledgeBefore = (await api('/api/status?agent_id=knowledge')).data.stats.total;

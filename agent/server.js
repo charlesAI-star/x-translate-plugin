@@ -948,6 +948,18 @@ async function handleTaskComplete(req, res, id, index) {
   sendOk(res, { entry: entryPayload(entry) });
 }
 
+async function handleTaskUpdate(req, res, id, index) {
+  const body = await readJson(req);
+  let entry;
+  try {
+    entry = store.setTaskUpdate(id, index, { due: body.due, priority: body.priority });
+  } catch (err) {
+    throw new HttpError(err.code === 'not_ready' ? 409 : 400, err.code || 'bad_request', err.message);
+  }
+  if (!entry) throw new HttpError(404, 'not_found', '条目不存在');
+  sendOk(res, { entry: entryPayload(entry) });
+}
+
 async function handleEntryAction(req, res, id, action) {
   const entry = store.getEntry(id);
   if (!entry) throw new HttpError(404, 'not_found', '条目不存在');
@@ -1318,6 +1330,11 @@ async function route(req, res) {
   match = pathname.match(/^\/api\/entries\/([^/]+)\/tasks\/(\d+)\/complete$/);
   if (match) {
     if (method === 'POST') return handleTaskComplete(req, res, entryIdFromPath(match[1]), Number(match[2]));
+    throw new HttpError(405, 'method_not_allowed', '不支持的方法');
+  }
+  match = pathname.match(/^\/api\/entries\/([^/]+)\/tasks\/(\d+)\/update$/);
+  if (match) {
+    if (method === 'POST') return handleTaskUpdate(req, res, entryIdFromPath(match[1]), Number(match[2]));
     throw new HttpError(405, 'method_not_allowed', '不支持的方法');
   }
   match = pathname.match(/^\/api\/entries\/([^/]+)\/(notes|retry|process)$/);

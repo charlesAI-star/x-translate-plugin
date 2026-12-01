@@ -331,6 +331,10 @@ function taskDoneKey(task) {
   return `${String(task?.title || '').trim().replace(/\s+/g, ' ')}\u0000${normalizeTaskDue(task?.due)}`;
 }
 
+function taskTitleKey(task) {
+  return String(task?.title || '').trim().replace(/\s+/g, ' ');
+}
+
 // 任务简报 v0：只读汇总所有已整理任务条目里的行动项。不调用模型、不写数据库。
 export function getTaskBrief(now = new Date()) {
   const db = getDb();
@@ -1307,7 +1311,15 @@ export function applyTaskAnalysis(id, result) {
   const now = nowIso();
   const previous = parseJson(current.analysis_json, {});
   const doneAtByKey = new Map();
+  const editedByTitle = new Map();
   for (const task of Array.isArray(previous.tasks) ? previous.tasks : []) {
+    if (task?.edited_at) {
+      const titleKey = taskTitleKey(task);
+      const existing = editedByTitle.get(titleKey);
+      if (!existing || String(task.edited_at) > String(existing.edited_at)) {
+        editedByTitle.set(titleKey, task);
+      }
+    }
     if (!task?.done) continue;
     doneAtByKey.set(taskDoneKey(task), task.done_at || now);
   }
@@ -1321,6 +1333,20 @@ export function applyTaskAnalysis(id, result) {
         priority: ['high', 'medium', 'low'].includes(task?.priority) ? task.priority : 'medium',
         next_action: truncate(String(task?.next_action || ''), 300)
       };
+      const override = editedByTitle.get(taskTitleKey(item));
+      if (override) {
+        // 用户手动改过截止日期/优先级：重新整理后保留改动和这条行动项的完成状态。
+        return {
+          ...item,
+          due: truncate(String(override.due || ''), 40),
+          priority: ['high', 'medium', 'low'].includes(override.priority)
+            ? override.priority
+            : item.priority,
+          edited_at: override.edited_at,
+          done: Boolean(override.done),
+          done_at: override.done_at || null
+        };
+      }
       const doneAt = doneAtByKey.get(taskDoneKey(item)) || null;
       return { ...item, done: Boolean(doneAt), done_at: doneAt };
     })
@@ -1390,6 +1416,77 @@ export function setTaskDone(id, index, done = true) {
       type: completed ? 'task_done' : 'task_reopen',
       actor: 'user',
       payload: { index: taskIndex, title: truncate(String(tasks[taskIndex]?.title || ''), 160) }
+    });
+  });
+  return getEntry(id);
+}
+
+// 任务编辑 v0：用户手动调整行动项的截止日期和优先级，只更新 analysis_json，不调用模型。
+export function setTaskUpdate(id, index, { due, priority } = {}) {
+  const entry = getEntry(id);
+  if (!entry || entry.deleted_at) return null;
+  if (entry.agent_id !== 'task') {
+    const err = new Error('只有任务条目可以编辑行动项');
+    err.code = 'not_task';
+    throw err;
+  }
+  if (entry.status !== 'ready') {
+    const err = new Error('任务正在整理，请稍后再试');
+    err.code = 'not_ready';
+    throw err;
+  }
+  const analysis = entry.analysis && typeof entry.analysis === 'object' ? entry.analysis : {};
+  const tasks = Array.isArray(analysis.tasks) ? analysis.tasks : [];
+  const taskIndex = Number(index);
+  if (!Number.isInteger(taskIndex) || taskIndex < 0 || taskIndex >= tasks.length) {
+    const err = new Error('行动项不存在');
+    err.code = 'bad_task_index';
+    throw err;
+  }
+  const next = { ...tasks[taskIndex] };
+  let changed = false;
+  if (due !== undefined) {
+    const raw = String(due ?? '').trim();
+    const normalized = normalizeTaskDue(raw);
+    if (raw && !normalized) {
+      const err = new Error('截止日期格式应为 YYYY-MM-DD');
+      err.code = 'bad_due';
+      throw err;
+    }
+    next.due = normalized;
+    changed = true;
+  }
+  if (priority !== undefined) {
+    if (!['high', 'medium', 'low'].includes(priority)) {
+      const err = new Error('未知的优先级');
+      err.code = 'bad_priority';
+      throw err;
+    }
+    next.priority = priority;
+    changed = true;
+  }
+  if (!changed) {
+    const err = new Error('没有可保存的修改');
+    err.code = 'no_fields';
+    throw err;
+  }
+  const now = nowIso();
+  next.edited_at = now;
+  const nextTasks = tasks.map((task, current) => (current === taskIndex ? next : task));
+  tx(() => {
+    getDb()
+      .prepare('UPDATE entries SET analysis_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify({ ...analysis, tasks: nextTasks }), now, String(id));
+    recordEvent({
+      entryId: String(id),
+      type: 'task_update',
+      actor: 'user',
+      payload: {
+        index: taskIndex,
+        title: truncate(String(next.title || ''), 160),
+        due: next.due,
+        priority: next.priority
+      }
     });
   });
   return getEntry(id);
