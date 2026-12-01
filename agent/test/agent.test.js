@@ -2180,6 +2180,117 @@ test('case artifacts summarize non-health entries and keep health content local'
   }
 });
 
+test('case detail exposes local progress suggestions and recent changes', async () => {
+  const knowledgeId = 'x:tweet:case-progress-knowledge-1';
+  let caseId = null;
+  let convertedId = '';
+  setMockHandler(({ task, prompt }) => {
+    if (task !== 'case_artifact') return defaultMockHandler({ task, prompt });
+    return {
+      summary: '进度案例纪要。',
+      consensus: ['共识一'],
+      differences: [],
+      next_steps: ['下一步甲', '下一步乙'],
+      open_questions: ['问题甲']
+    };
+  });
+  try {
+    await api('/ingest', {
+      method: 'POST',
+      body: capture(knowledgeId, '案例进度需要一条知识内容。', 'full')
+    });
+    await waitStatus(knowledgeId, ['ready']);
+    const created = await api('/api/cases', {
+      method: 'POST',
+      body: { title: '案例进度验证', question: '进度如何？' }
+    });
+    assert.equal(created.status, 201);
+    caseId = created.data.case.id;
+    assert.equal(created.data.case.progress.local_only, true);
+    let keys = created.data.case.progress.suggestions.map((item) => item.key);
+    assert.ok(keys.includes('add_entries'));
+    assert.ok(keys.includes('add_conclusion'));
+    assert.ok(!keys.includes('generate_artifact'));
+    assert.equal(created.data.case.progress.counts.entries, 0);
+
+    await api(`/api/cases/${caseId}/entries`, {
+      method: 'POST',
+      body: { entry_id: knowledgeId }
+    });
+    await api(`/api/cases/${caseId}/notes`, {
+      method: 'POST',
+      body: { body: '推进笔记：先补一版结论。' }
+    });
+    let detail = await api(`/api/cases/${caseId}`);
+    let progress = detail.data.case.progress;
+    keys = progress.suggestions.map((item) => item.key);
+    assert.ok(keys.includes('generate_artifact'));
+    assert.ok(keys.includes('add_conclusion'));
+    assert.equal(progress.counts.entries, 1);
+    assert.equal(progress.counts.notes, 1);
+    assert.equal(progress.age_days, 0);
+    assert.ok(progress.recent.some((item) => item.kind === 'entry' && item.id === knowledgeId));
+    assert.ok(progress.recent.some((item) => item.kind === 'note'));
+
+    await api(`/api/cases/${caseId}`, {
+      method: 'PATCH',
+      body: { conclusion: '先把进度建议用起来。' }
+    });
+    const generated = await api(`/api/cases/${caseId}/artifact`, {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(generated.status, 201);
+    detail = await api(`/api/cases/${caseId}`);
+    progress = detail.data.case.progress;
+    keys = progress.suggestions.map((item) => item.key);
+    assert.ok(keys.includes('convert_artifact'));
+    assert.ok(!keys.includes('add_conclusion'));
+    assert.ok(!keys.includes('generate_artifact'));
+    assert.equal(progress.counts.has_artifact, true);
+    assert.equal(progress.counts.pending_next_steps, 2);
+    assert.equal(progress.counts.pending_open_questions, 1);
+    const convertSuggestion = progress.suggestions.find((item) => item.key === 'convert_artifact');
+    assert.match(convertSuggestion.text, /2 条下一步/);
+    assert.match(convertSuggestion.text, /1 条开放问题/);
+    assert.ok(progress.recent.some((item) => item.kind === 'artifact'));
+
+    const converted = await api(`/api/cases/${caseId}/artifact/convert`, {
+      method: 'POST',
+      body: { kind: 'next_step', index: 0 }
+    });
+    assert.equal(converted.status, 200);
+    convertedId = converted.data.entry_id;
+    detail = await api(`/api/cases/${caseId}`);
+    progress = detail.data.case.progress;
+    assert.equal(progress.counts.pending_next_steps, 1);
+    assert.ok(progress.recent.some((item) => item.kind === 'entry' && item.id === convertedId));
+
+    getDb()
+      .prepare('UPDATE cases SET updated_at = ? WHERE id = ?')
+      .run(new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString(), caseId);
+    detail = await api(`/api/cases/${caseId}`);
+    progress = detail.data.case.progress;
+    assert.equal(progress.stale, true);
+    assert.ok(progress.age_days >= 7);
+    assert.ok(progress.suggestions.some((item) => item.key === 'stale'));
+
+    await api(`/api/cases/${caseId}`, {
+      method: 'PATCH',
+      body: { status: 'archived' }
+    });
+    detail = await api(`/api/cases/${caseId}`);
+    progress = detail.data.case.progress;
+    assert.equal(progress.stale, false);
+    assert.ok(progress.suggestions.some((item) => item.key === 'archived'));
+  } finally {
+    setMockHandler(defaultMockHandler);
+    if (convertedId) await purgeEntry(convertedId);
+    if (caseId) await api(`/api/cases/${caseId}`, { method: 'DELETE' });
+    await purgeEntry(knowledgeId);
+  }
+});
+
 test('case notes stay local, appear in the brief and never reach the model', async () => {
   const entryId = 'x:tweet:case-note-entry-1';
   const noteText = '背景：这个案例要先验证需求，不发送给模型。';

@@ -920,13 +920,15 @@
     else if (view === 'entries') loadEntries();
   }
 
-  function scrollToAssistantSection(selector) {
+  function scrollToTarget(selector) {
     const target = document.querySelector(selector);
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-    goToGlobalView('assistant');
+    if (!target) return false;
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return true;
+  }
+
+  function scrollToAssistantSection(selector) {
+    if (!scrollToTarget(selector)) goToGlobalView('assistant');
   }
 
   function assistantSuggestions(data) {
@@ -1887,6 +1889,91 @@
     return card;
   }
 
+  function caseProgressSection(item) {
+    const progress = item.progress;
+    if (!progress) return null;
+    const section = el('section', { class: 'case-progress' });
+    section.append(
+      el(
+        'div',
+        { class: 'assistant-section-head' },
+        el('h3', { text: '推进建议' }),
+        el('span', { class: 'muted small', text: '只在本机汇总' })
+      )
+    );
+    const age =
+      progress.age_days === 0
+        ? '今天更新'
+        : progress.age_days === 1
+          ? '昨天更新'
+          : `${progress.age_days} 天前更新`;
+    const counts = progress.counts || {};
+    const parts = [
+      item.status === 'archived' ? '已归档' : '进行中',
+      age,
+      `${counts.entries || 0} 条内容`,
+      `${counts.notes || 0} 条笔记`
+    ];
+    if (counts.has_artifact) parts.push('有专家纪要');
+    section.append(
+      el('p', { class: 'task-brief-summary muted small', text: parts.join(' · ') })
+    );
+
+    const actions = {
+      add_entries: { label: '添加内容', run: () => openCasePicker(item) },
+      add_conclusion: { label: '去写结论', run: () => scrollToTarget('.case-conclusion') },
+      generate_artifact: { label: '去生成纪要', run: () => scrollToTarget('.case-artifact') },
+      convert_artifact: { label: '查看纪要', run: () => scrollToTarget('.case-artifact') }
+    };
+    const list = el('div', { class: 'case-progress-list' });
+    for (const suggestion of progress.suggestions || []) {
+      const row = el('div', { class: 'case-progress-row' });
+      row.append(el('span', { text: suggestion.text }));
+      const action = actions[suggestion.key];
+      if (action) {
+        row.append(
+          el('button', {
+            class: 'btn btn-sm btn-ghost',
+            type: 'button',
+            text: action.label,
+            onclick: action.run
+          })
+        );
+      }
+      list.append(row);
+    }
+    section.append(list);
+
+    const recent = Array.isArray(progress.recent) ? progress.recent : [];
+    if (recent.length) {
+      const block = el('div', { class: 'case-progress-recent' });
+      block.append(el('h4', { text: '最近变化' }));
+      const rows = el('div', { class: 'task-brief-list' });
+      const labels = { note: '笔记', artifact: '专家纪要', entry: '加入内容' };
+      for (const change of recent) {
+        const row = el('button', { class: 'task-brief-item', type: 'button' });
+        row.append(
+          el('span', { class: 'task-brief-title', text: change.title }),
+          el('span', {
+            class: 'task-brief-meta muted small',
+            text: [labels[change.kind] || '变化', fmtDate(change.at)].filter(Boolean).join(' · ')
+          })
+        );
+        if (change.kind === 'entry' && change.id) {
+          row.onclick = () => openEntry(change.id);
+        } else if (change.kind === 'note') {
+          row.onclick = () => scrollToTarget('.case-notes');
+        } else if (change.kind === 'artifact') {
+          row.onclick = () => scrollToTarget('.case-artifact');
+        }
+        rows.append(row);
+      }
+      block.append(rows);
+      section.append(block);
+    }
+    return section;
+  }
+
   function caseConclusionSection(item) {
     const section = el('section', { class: 'case-conclusion' });
     section.append(
@@ -2410,6 +2497,8 @@
       )
     );
     content.append(el('p', { class: 'muted small', text: `共 ${entries.length} 条内容。` }));
+    const progressSection = caseProgressSection(item);
+    if (progressSection) content.append(progressSection);
     content.append(caseConclusionSection(item));
     content.append(caseNotesSection(item));
     content.append(caseArtifactSection(item));
