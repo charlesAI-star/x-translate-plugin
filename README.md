@@ -107,7 +107,7 @@ This is a tweet about AI.
 
 超级复制只在你点击时触发，普通复制不会发送请求，也不会自动采集时间线。整串 thread 暂未实现，但接口里已经预留 `thread` 字段。
 
-> 本地 Agent 已包含在本仓库的 [`agent/`](agent/README.md)，支持三种模式、Web UI、CLI 和每周全量分析。需要 Node.js >= 22.13；运行 `node agent/server.js` 后打开 <http://127.0.0.1:8787>。
+> 本地个人助理已独立为 [charlesAI-star/personal-assistant](https://github.com/charlesAI-star/personal-assistant)（私有仓库），支持三种模式、Web UI、CLI 和每周全量分析。需要 Node.js >= 22.13；在仓库根目录运行 `node server.js` 后打开 <http://127.0.0.1:8787>。
 
 ---
 
@@ -307,12 +307,11 @@ lib/shared.js          语言表、默认设置、设置合并
 lib/core.js            语言启发式、文本分段、响应解析（可在 Node 中测试）
 lib/providers.js       Google / MyMemory / LLM / Azure 客户端
 docs/super-copy-agent-api.md  超级复制的 Agent HTTP 接口约定
-agent/                 本地知识库 Agent：接收、分类、分析、周报、Web UI、CLI
 icons/                 图标
 test/                  Node 单元测试 + 浏览器端到端测试
 ```
 
-Agent 的启动、配置、数据目录和 CLI 用法见 [agent/README.md](agent/README.md)。
+个人助理已迁移到 [charlesAI-star/personal-assistant](https://github.com/charlesAI-star/personal-assistant)（私有仓库），扩展只负责采集和发送。
 
 ### 单元测试
 
@@ -320,7 +319,6 @@ Agent 的启动、配置、数据目录和 CLI 用法见 [agent/README.md](agent
 
 ```bash
 node --test test/*.test.js
-node --test agent/test/*.test.js   # 本地 Agent，使用 mock 模型
 ```
 
 或：
