@@ -22,6 +22,8 @@ const MAX_CAPTURE_TEXT = 200000;
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
 const MAX_CAPTURE_LINKS = 100;
 const MAX_CAPTURE_MEDIA = 50;
+const MAX_IDEA_TEXT = 2000;
+const MAX_IDEA_EXCERPT = 1000;
 
 let settingsCache = null;
 let cache = new Map();
@@ -430,6 +432,20 @@ function normalizeCapture(raw) {
     && capture.processingMode !== 'classify'
     && capture.processingMode !== 'full') {
     return { error: 'capture.processingMode 必须是 save、classify 或 full' };
+  }
+  if (capture.target !== undefined && capture.target !== 'idea') {
+    return { error: 'capture.target 只支持 idea' };
+  }
+  if (capture.target === 'idea') {
+    if (!capture.idea || typeof capture.idea !== 'object' || Array.isArray(capture.idea)) {
+      return { error: 'target=idea 时缺少 capture.idea' };
+    }
+    if (typeof capture.idea.text !== 'string') return { error: 'capture.idea.text 必须是字符串' };
+    if (typeof capture.idea.excerpt !== 'string') return { error: 'capture.idea.excerpt 必须是字符串' };
+    capture.idea.text = capture.idea.text.slice(0, MAX_IDEA_TEXT);
+    capture.idea.excerpt = capture.idea.excerpt.slice(0, MAX_IDEA_EXCERPT);
+  } else if (capture.idea !== undefined) {
+    return { error: 'capture.idea 需要同时提供 target=idea' };
   }
   if (Array.isArray(capture.links)) capture.links = capture.links.slice(0, MAX_CAPTURE_LINKS);
   if (Array.isArray(capture.media)) capture.media = capture.media.slice(0, MAX_CAPTURE_MEDIA);

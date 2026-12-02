@@ -224,11 +224,14 @@ function startServer() {
           return;
         }
         ingestRequests.push({ headers: req.headers, body });
-        res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
+        // The receiver answers duplicate when the id was already accepted;
+        // the mock flags one sentinel idea so the UI branch can be exercised.
+        const duplicate = body.target === 'idea' && body.idea && body.idea.text === '重复的想法';
+        res.writeHead(duplicate ? 200 : 202, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({
           ok: true,
           id: body.id,
-          status: 'queued',
+          status: duplicate ? 'duplicate' : 'queued',
           category: '测试分类',
           message: '已入队'
         }));
@@ -728,6 +731,96 @@ async function main() {
     assert.equal(ingestRequests.length, 2);
     assert.equal(ingestRequests[1].body.processingMode, 'save');
     console.log('✓ 超级复制菜单可为本次复制选择仅保存');
+
+    // Idea entry: the current selection becomes idea.excerpt, the one-line
+    // input becomes idea.text, and a failed send keeps the draft in the open
+    // dialog so the user can retry.
+    await copyPage.evaluate(() => {
+      const node = document.querySelector('#copy-tweet > [data-testid="tweetText"]');
+      const text = node.firstChild;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, text.nodeValue.length);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await copyPage.click('[data-xtr-copy="idea-tweet"]');
+    await copyPage.waitForSelector('.xtr-idea-dialog', { timeout: 5000 });
+    assert.equal(await copyPage.$eval('.xtr-idea-excerpt', (el) => el.textContent), '第一行');
+    assert.equal(
+      await copyPage.$eval('.xtr-idea-hint', (el) => el.textContent),
+      '留空也可以，想法教练会来问你'
+    );
+    if (process.env.XTR_E2E_SCREENSHOTS === '1') {
+      const shots = path.join(__dirname, '.tmp');
+      fs.mkdirSync(shots, { recursive: true });
+      await copyPage.screenshot({ path: path.join(shots, 'idea-dialog.png') });
+    }
+    await copyPage.type('.xtr-idea-input', '这个想法可以用在周报里');
+
+    const wrongTokenSettings = JSON.parse(JSON.stringify(settings));
+    wrongTokenSettings.superCopy.token = 'wrong-token';
+    await setSettings(browser, extId, wrongTokenSettings);
+    await copyPage.bringToFront();
+    await copyPage.click('.xtr-idea-send');
+    await copyPage.waitForFunction(
+      () => {
+        const error = document.querySelector('.xtr-idea-error');
+        return !!error && !error.hidden && error.textContent.includes('bad token');
+      },
+      { timeout: 5000 }
+    );
+    assert.equal(await copyPage.$eval('.xtr-idea-input', (el) => el.value), '这个想法可以用在周报里');
+    assert.equal(await copyPage.$$eval('.xtr-idea-dialog', (els) => els.length), 1);
+    assert.equal(ingestRequests.length, 2);
+    console.log('✓ 记个想法发送失败时保留输入，弹窗不关闭');
+
+    await setSettings(browser, extId, settings);
+    await copyPage.bringToFront();
+    await copyPage.click('.xtr-idea-send');
+    await copyPage.waitForFunction(
+      () => {
+        const toast = document.querySelector('.xtr-toast');
+        return !!toast && toast.textContent.includes('已交给想法教练');
+      },
+      { timeout: 5000 }
+    );
+    await copyPage.waitForFunction(() => !document.querySelector('.xtr-idea-dialog'), { timeout: 2000 });
+    assert.equal(ingestRequests.length, 3);
+    const ideaTweetCapture = ingestRequests[2].body;
+    assert.equal(ideaTweetCapture.target, 'idea');
+    assert.equal(ideaTweetCapture.idea.text, '这个想法可以用在周报里');
+    assert.equal(ideaTweetCapture.idea.excerpt, '第一行');
+    assert.match(ideaTweetCapture.id, /^x:idea:/);
+    assert.equal(ideaTweetCapture.source.type, 'tweet');
+    assert.equal(ideaTweetCapture.source.url, 'https://x.com/alice/status/789');
+    assert.equal(ingestRequests[2].headers['idempotency-key'], ideaTweetCapture.id);
+    assert.equal(
+      ideaTweetCapture.content.text,
+      '第一行😀\n第二行\n看这个：https://example.com/full/path?x=1'
+    );
+    assert.equal(ideaTweetCapture.processingMode, undefined);
+    assert.equal(ideaTweetCapture.client.version, '0.5.0');
+    console.log('✓ 推文记个想法发送 target=idea、输入和选中原文');
+
+    // Duplicate: the receiver reports the id was already accepted. The UI must
+    // say so rather than claim a fresh hand-off.
+    await copyPage.click('button[data-xtr-copy="idea-tweet"]');
+    await copyPage.waitForSelector('.xtr-idea-input', { timeout: 3000 });
+    await copyPage.type('.xtr-idea-input', '重复的想法');
+    await copyPage.click('.xtr-idea-send');
+    await copyPage.waitForFunction(
+      () => {
+        const toast = document.querySelector('.xtr-toast');
+        return !!toast && toast.textContent.includes('这条想法已经记过了');
+      },
+      { timeout: 5000 }
+    );
+    await copyPage.waitForFunction(() => !document.querySelector('.xtr-idea-dialog'), { timeout: 2000 });
+    assert.equal(ingestRequests.length, 4);
+    assert.equal(ingestRequests[3].body.idea.text, '重复的想法');
+    console.log('✓ 重复的想法提示已经记过，不假装重新交接');
     await copyPage.close();
 
     const copyArticlePage = await browser.newPage();
@@ -764,8 +857,8 @@ async function main() {
       await copyArticlePage.evaluate(() => navigator.clipboard.readText()),
       '如何构建知识工厂\n\n' + articleBodyText + '\n\n' + copyOrigin + '/copy-article'
     );
-    assert.equal(ingestRequests.length, 3);
-    const articleCapture = ingestRequests[2].body;
+    assert.equal(ingestRequests.length, 5);
+    const articleCapture = ingestRequests[4].body;
     assert.equal(articleCapture.source.type, 'article');
     assert.equal(articleCapture.source.url, copyOrigin + '/copy-article');
     assert.equal(articleCapture.source.author.handle, 'alice');
@@ -788,9 +881,57 @@ async function main() {
     });
     await new Promise((resolve) => setTimeout(resolve, 600));
     await copyArticlePage.waitForFunction(() => !document.querySelector('.xtr-mode-menu'), { timeout: 2000 });
-    assert.equal(ingestRequests.length, 4);
-    assert.equal(ingestRequests[3].body.processingMode, 'classify');
+    assert.equal(ingestRequests.length, 6);
+    assert.equal(ingestRequests[5].body.processingMode, 'classify');
     console.log('✓ 文章超级复制菜单可为本次复制选择整理分类');
+
+    const selectArticleTitle = async () => {
+      await copyArticlePage.evaluate(() => {
+        const node = document.querySelector('#copy-article-title');
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+    };
+
+    await selectArticleTitle();
+    await copyArticlePage.click('[data-xtr-copy="idea-article"]');
+    await copyArticlePage.waitForSelector('.xtr-idea-dialog', { timeout: 5000 });
+    assert.equal(
+      await copyArticlePage.$eval('.xtr-idea-excerpt', (el) => el.textContent),
+      '如何构建知识工厂'
+    );
+    await copyArticlePage.click('.xtr-idea-cancel');
+    await copyArticlePage.waitForFunction(() => !document.querySelector('.xtr-idea-dialog'), { timeout: 2000 });
+    assert.equal(ingestRequests.length, 6);
+    console.log('✓ 记个想法取消后不发送，选中原文正确预填');
+
+    await copyArticlePage.evaluate(() => window.getSelection().removeAllRanges());
+    await copyArticlePage.click('[data-xtr-copy="idea-article"]');
+    await copyArticlePage.waitForSelector('.xtr-idea-dialog', { timeout: 5000 });
+    assert.equal(await copyArticlePage.$$eval('.xtr-idea-excerpt', (els) => els.length), 0);
+    await copyArticlePage.click('.xtr-idea-send');
+    await copyArticlePage.waitForFunction(
+      () => {
+        const toast = document.querySelector('.xtr-toast');
+        return !!toast && toast.textContent.includes('已交给想法教练');
+      },
+      { timeout: 5000 }
+    );
+    await copyArticlePage.waitForFunction(() => !document.querySelector('.xtr-idea-dialog'), { timeout: 2000 });
+    assert.equal(ingestRequests.length, 7);
+    const ideaArticleCapture = ingestRequests[6].body;
+    assert.equal(ideaArticleCapture.target, 'idea');
+    assert.equal(ideaArticleCapture.idea.text, '');
+    assert.equal(ideaArticleCapture.idea.excerpt, '');
+    assert.equal(ideaArticleCapture.source.type, 'article');
+    assert.equal(ideaArticleCapture.source.url, copyOrigin + '/copy-article');
+    assert.equal(ideaArticleCapture.content.title, '如何构建知识工厂');
+    assert.equal(ideaArticleCapture.content.text, articleBodyText);
+    assert.match(ideaArticleCapture.id, /^x:idea:/);
+    console.log('✓ 文章记个想法无选中时也能空输入发送');
     await copyArticlePage.close();
 
     assert.ok(requests.length > 0, '应该至少请求过一次大模型接口');
