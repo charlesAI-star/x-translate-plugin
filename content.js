@@ -44,6 +44,8 @@
     { mode: 'classify', label: '整理分类', desc: '生成标题、分类和标签' },
     { mode: 'full', label: '整理并分析', desc: '生成摘要、要点和标签' }
   ];
+  const MAX_IDEA_TEXT = 2000;
+  const MAX_IDEA_EXCERPT = 1000;
 
   let settings = shared.mergeSettings(null);
   let readyResolve;
@@ -60,7 +62,11 @@
   let articleSuperButtons = new WeakMap();
   let tweetSuperMenuButtons = new WeakMap();
   let articleSuperMenuButtons = new WeakMap();
+  let tweetIdeaButtons = new WeakMap();
+  let articleIdeaButtons = new WeakMap();
+  let ideaExcerpts = new WeakMap();
   let activeSuperMenu = null;
+  let activeIdeaDialog = null;
   let intersection = null;
   let mutationObserver = null;
   let scanTimer = null;
@@ -106,6 +112,7 @@
 
   function onSettingsChanged(prev, next) {
     applyClasses();
+    if (!next.enabled || !next.superCopy.enabled) closeIdeaDialog();
     const resetNeeded = prev.targetLang !== next.targetLang
       || prev.provider !== next.provider
       || prev.skipTargetLang !== next.skipTargetLang
@@ -872,6 +879,291 @@
     showToast(ok ? '已复制到剪贴板' : (text ? '复制失败，请重试' : '没有找到可复制的文章内容'), { timeout: 2600 });
   }
 
+  function buildIdeaCapture(base, text, excerpt) {
+    const ideaText = String(text || '').trim().slice(0, MAX_IDEA_TEXT);
+    const ideaExcerpt = String(excerpt || '').trim().slice(0, MAX_IDEA_EXCERPT);
+    // Deterministic id: retrying the same idea is idempotent, while editing the
+    // text produces a new idea that the coach can process separately.
+    const hash = core.hashText([base.id, ideaText, ideaExcerpt].join('\n')).slice(0, 24);
+    return {
+      schema: 'xtr.capture/1',
+      id: 'x:idea:' + hash,
+      capturedAt: new Date().toISOString(),
+      source: base.source,
+      content: base.content,
+      links: base.links || [],
+      media: base.media || [],
+      // The receiver routes on target; quoted/thread/processingMode belong to
+      // the knowledge-base flow and are deliberately not part of this payload.
+      target: 'idea',
+      idea: { text: ideaText, excerpt: ideaExcerpt },
+      client: base.client
+    };
+  }
+
+  function selectedExcerpt(root) {
+    try {
+      if (!root) return '';
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || !selection.rangeCount) return '';
+      const text = core.cleanText(selection.toString()).slice(0, MAX_IDEA_EXCERPT);
+      if (!text) return '';
+      const container = selection.getRangeAt(0).commonAncestorContainer;
+      const node = container.nodeType === 1 ? container : container.parentElement;
+      if (!node || !root.contains(node)) return '';
+      if (node.closest('.xtr-block, .xtr-chip, [data-xtr-copy], .xtr-idea-overlay')) return '';
+      return text;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function closeIdeaDialog() {
+    if (!activeIdeaDialog) return;
+    const state = activeIdeaDialog;
+    activeIdeaDialog = null;
+    if (state.sending) removeToast();
+    try { state.cleanup(); } catch (_) { /* ignore */ }
+    state.overlay.remove();
+    const anchor = state.anchor;
+    if (anchor && anchor.isConnected && typeof anchor.focus === 'function') {
+      try {
+        anchor.focus({ preventScroll: true });
+      } catch (_) {
+        try { anchor.focus(); } catch (_) { /* ignore */ }
+      }
+    }
+  }
+
+  function openIdeaDialog(options) {
+    if (!settings.enabled) return;
+    const capture = options.capture;
+    const label = options.label || '内容';
+    if (!capture || !capture.content || !capture.content.text) {
+      showToast('这条' + label + '没有可发送的文字', { timeout: 3000 });
+      return;
+    }
+    if (!settings.superCopy.enabled) {
+      showToast('请先在设置中启用 Agent 发送', {
+        actionLabel: '打开设置',
+        onAction: openOptionsPage,
+        timeout: 8000
+      });
+      return;
+    }
+    if (!String(settings.superCopy.endpoint || '').trim()) {
+      showToast('请先配置 Agent 接收地址', {
+        actionLabel: '打开设置',
+        onAction: openOptionsPage,
+        timeout: 8000
+      });
+      return;
+    }
+
+    closeSuperModeMenu();
+    closeIdeaDialog();
+    const excerpt = String(options.excerpt || '').trim().slice(0, MAX_IDEA_EXCERPT);
+    const overlay = document.createElement('div');
+    overlay.className = 'xtr-idea-overlay' + (isDarkSurface() ? ' xtr-idea-dark' : '');
+    overlay.setAttribute('role', 'presentation');
+
+    const dialog = document.createElement('div');
+    dialog.className = 'xtr-idea-dialog';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    const titleId = 'xtr-idea-title-' + Date.now();
+    dialog.setAttribute('aria-labelledby', titleId);
+
+    const title = document.createElement('div');
+    title.className = 'xtr-idea-title';
+    title.id = titleId;
+    title.textContent = '记个想法';
+
+    const subtitle = document.createElement('div');
+    subtitle.className = 'xtr-idea-subtitle';
+    subtitle.textContent = '把这条' + label + '作为上下文，交给想法教练。';
+
+    dialog.append(title, subtitle);
+
+    if (excerpt) {
+      const excerptLabel = document.createElement('div');
+      excerptLabel.className = 'xtr-idea-excerpt-label';
+      excerptLabel.textContent = '选中的原文';
+      const excerptBox = document.createElement('div');
+      excerptBox.className = 'xtr-idea-excerpt';
+      excerptBox.textContent = excerpt;
+      dialog.append(excerptLabel, excerptBox);
+    }
+
+    const inputLabel = document.createElement('label');
+    inputLabel.className = 'xtr-idea-label';
+    inputLabel.textContent = '你的想法';
+    const input = document.createElement('textarea');
+    input.className = 'xtr-idea-input';
+    input.rows = 3;
+    input.maxLength = MAX_IDEA_TEXT;
+    input.placeholder = '一句话描述你的想法，例如：这个思路可以用在周报自动化上';
+    inputLabel.appendChild(input);
+
+    const hint = document.createElement('div');
+    hint.className = 'xtr-idea-hint';
+    hint.textContent = '留空也可以，想法教练会来问你';
+
+    const error = document.createElement('div');
+    error.className = 'xtr-idea-error';
+    error.setAttribute('role', 'alert');
+    error.hidden = true;
+
+    const actions = document.createElement('div');
+    actions.className = 'xtr-idea-actions';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'xtr-idea-btn xtr-idea-cancel';
+    cancel.textContent = '取消';
+    const send = document.createElement('button');
+    send.type = 'button';
+    send.className = 'xtr-idea-btn xtr-idea-send';
+    send.textContent = '发送';
+    actions.append(cancel, send);
+
+    dialog.append(inputLabel, hint, error, actions);
+    overlay.appendChild(dialog);
+
+    let sending = false;
+    const state = {
+      overlay,
+      anchor: options.anchor || null,
+      sending: false,
+      cleanup: () => {}
+    };
+
+    const submit = async () => {
+      if (sending || activeIdeaDialog !== state) return;
+      sending = true;
+      state.sending = true;
+      send.disabled = true;
+      cancel.disabled = true;
+      send.textContent = '发送中…';
+      error.hidden = true;
+      error.textContent = '';
+      showToast('正在交给想法教练…', { timeout: 0 });
+
+      const ideaCapture = buildIdeaCapture(capture, input.value, excerpt);
+      const res = await sendBgMessage({ type: 'xtr:superCopy', capture: ideaCapture }, 25000);
+      if (activeIdeaDialog !== state) return;
+
+      if (res && res.ok) {
+        closeIdeaDialog();
+        showToast('已交给想法教练', { timeout: 3500 });
+        return;
+      }
+
+      sending = false;
+      state.sending = false;
+      send.disabled = false;
+      cancel.disabled = false;
+      send.textContent = '发送';
+      const err = (res && res.error) || { code: 'error', message: '发送失败' };
+      const message = err.message || '发送失败';
+      error.textContent = message;
+      error.hidden = false;
+      if (err.code === 'permission') {
+        showToast('需要授权访问 Agent 地址', {
+          actionLabel: '打开设置',
+          onAction: openOptionsPage,
+          timeout: 9000
+        });
+      } else if (err.code === 'disabled') {
+        showToast('超级复制未启用', {
+          actionLabel: '打开设置',
+          onAction: openOptionsPage,
+          timeout: 9000
+        });
+      } else {
+        showToast('发送失败：' + message, { timeout: 9000 });
+      }
+    };
+
+    const onKey = (event) => {
+      if (event.key === 'Escape' && !sending) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeIdeaDialog();
+      } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        if (!sending) submit();
+      }
+    };
+    const onOverlayClick = (event) => {
+      if (event.target === overlay && !sending) closeIdeaDialog();
+    };
+
+    cancel.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!sending) closeIdeaDialog();
+    });
+    send.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      submit();
+    });
+    overlay.addEventListener('click', onOverlayClick);
+    document.addEventListener('keydown', onKey, true);
+    state.cleanup = () => {
+      document.removeEventListener('keydown', onKey, true);
+      overlay.removeEventListener('click', onOverlayClick);
+    };
+    activeIdeaDialog = state;
+
+    (document.body || document.documentElement).appendChild(overlay);
+    try {
+      input.focus({ preventScroll: true });
+    } catch (_) {
+      try { input.focus(); } catch (_) { /* ignore */ }
+    }
+  }
+
+  function ideaTweet(article, excerpt, anchor) {
+    openIdeaDialog({
+      capture: captureTweet(article),
+      label: '推文',
+      excerpt,
+      anchor
+    });
+  }
+
+  function ideaArticle(excerpt, anchor) {
+    openIdeaDialog({
+      capture: captureArticle(),
+      label: '文章',
+      excerpt,
+      anchor
+    });
+  }
+
+  function createIdeaButton(kind, action, root) {
+    const isArticle = kind === 'article';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = isArticle ? 'xtr-article-copy xtr-article-idea' : 'xtr-copy-btn xtr-idea';
+    button.setAttribute('data-xtr-copy', isArticle ? 'idea-article' : 'idea-tweet');
+    const label = isArticle ? '记个想法：把文章交给想法教练' : '记个想法：把推文交给想法教练';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.textContent = '记个想法';
+    button.addEventListener('pointerdown', () => {
+      ideaExcerpts.set(button, selectedExcerpt(root));
+    });
+    copyActions.set(button, () => {
+      const stored = ideaExcerpts.get(button);
+      const excerpt = typeof stored === 'string' ? stored : selectedExcerpt(root);
+      ideaExcerpts.delete(button);
+      action(excerpt, button);
+    });
+    return button;
+  }
+
   function createCopyButton(kind, action) {
     const isArticle = kind === 'article' || kind === 'super-article';
     const isSuper = kind === 'super-tweet' || kind === 'super-article';
@@ -926,10 +1218,17 @@
 
   function isDarkSurface() {
     try {
-      const match = getComputedStyle(document.body).backgroundColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-      if (!match) return false;
-      const luminance = 0.2126 * Number(match[1]) + 0.7152 * Number(match[2]) + 0.0722 * Number(match[3]);
-      return luminance < 110;
+      const luminanceOf = (value) => {
+        const match = String(value || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
+        if (!match) return null;
+        const alpha = match[4] === undefined ? 1 : Number(match[4]);
+        if (!(alpha > 0.1)) return null;
+        return 0.2126 * Number(match[1]) + 0.7152 * Number(match[2]) + 0.0722 * Number(match[3]);
+      };
+      const bodyLuminance = luminanceOf(getComputedStyle(document.body).backgroundColor);
+      if (bodyLuminance !== null) return bodyLuminance < 110;
+      const htmlLuminance = luminanceOf(getComputedStyle(document.documentElement).backgroundColor);
+      return htmlLuminance !== null && htmlLuminance < 110;
     } catch (_) {
       return false;
     }
@@ -1059,6 +1358,19 @@
                 articleSuperMenuButtons.delete(articleTitle);
               }
             }
+            let articleIdea = articleIdeaButtons.get(articleTitle);
+            if (!articleIdea || !articleIdea.isConnected) {
+              articleIdea = createIdeaButton(
+                'article',
+                (excerpt, anchor) => ideaArticle(excerpt, anchor),
+                root
+              );
+              articleIdeaButtons.set(articleTitle, articleIdea);
+              const after = articleMenu && articleMenu.isConnected ? articleMenu : articleSuper;
+              if (!insertCopyButtonAfter(after, articleIdea)) {
+                articleIdeaButtons.delete(articleTitle);
+              }
+            }
           }
         }
       }
@@ -1087,25 +1399,43 @@
         superMenuButton = createSuperMenuButton('tweet', (mode) => superCopyTweetArticle(article, mode));
         tweetSuperMenuButtons.set(article, superMenuButton);
       }
+      let ideaButton = tweetIdeaButtons.get(article);
+      if (!ideaButton || !ideaButton.isConnected) {
+        ideaButton = createIdeaButton(
+          'tweet',
+          (excerpt, anchor) => ideaTweet(article, excerpt, anchor),
+          article
+        );
+        tweetIdeaButtons.set(article, ideaButton);
+      }
 
       if (group) {
         if (!group.contains(copyButton)) group.appendChild(copyButton);
         if (!group.contains(superButton)) group.appendChild(superButton);
         if (!group.contains(superMenuButton)) group.appendChild(superMenuButton);
+        if (!group.contains(ideaButton)) group.appendChild(ideaButton);
       } else {
         if (!copyButton.isConnected && !insertCopyButtonAfter(textNode, copyButton)) {
           tweetCopyButtons.delete(article);
           tweetSuperButtons.delete(article);
           tweetSuperMenuButtons.delete(article);
+          tweetIdeaButtons.delete(article);
           continue;
         }
         if (!superButton.isConnected && !insertCopyButtonAfter(copyButton, superButton)) {
           tweetSuperButtons.delete(article);
           tweetSuperMenuButtons.delete(article);
+          tweetIdeaButtons.delete(article);
           continue;
         }
         if (!superMenuButton.isConnected && !insertCopyButtonAfter(superButton, superMenuButton)) {
           tweetSuperMenuButtons.delete(article);
+        }
+        if (!ideaButton.isConnected) {
+          const after = superMenuButton.isConnected ? superMenuButton : superButton;
+          if (!insertCopyButtonAfter(after, ideaButton)) {
+            tweetIdeaButtons.delete(article);
+          }
         }
       }
     }

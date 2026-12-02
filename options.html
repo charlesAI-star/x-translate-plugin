@@ -230,13 +230,13 @@
       <section class="card">
         <div class="card-head">
           <h2>超级复制</h2>
-          <p>把推文或文章连同链接发送到本地/远程 Agent，用于构建知识库。默认关闭。</p>
+          <p>把推文或文章发送到本地/远程 Agent：超级复制用于构建知识库，「记个想法」用于交给想法教练。默认关闭。</p>
         </div>
 
         <div class="setting-row">
           <div class="setting-copy">
             <div class="setting-title">启用超级复制</div>
-            <div class="setting-desc">推文操作栏显示「存知识库」，文章标题旁显示「存全文」；点击时复制并发送。</div>
+            <div class="setting-desc">推文操作栏显示「存知识库 / 记个想法」，文章标题旁显示「存全文 / 记个想法」；点击时发送。</div>
           </div>
           <label class="switch">
             <input id="superCopyEnabled" type="checkbox">
@@ -263,7 +263,7 @@
             <option value="classify">只整理分类</option>
             <option value="save">只保存原文</option>
           </select>
-          <span class="field-hint">点击「存知识库」时使用；旁边的箭头可以在本次复制时临时切换。</span>
+          <span class="field-hint">点击「存知识库」时使用；旁边的箭头可以在本次复制时临时切换。「记个想法」始终以 target=idea 发送，不受此设置影响。</span>
         </label>
 
         <div class="setting-row">
@@ -287,7 +287,7 @@
           <span id="superCopyStatus" class="scan-status" role="status"></span>
         </div>
 
-        <p class="note">接收端需要提供 <code>POST /ingest</code> 和 <code>GET /health</code>；完整接口约定见 <code>docs/super-copy-agent-api.md</code>。远程地址请使用 HTTPS 并设置 Token。</p>
+        <p class="note">接收端需要提供 <code>POST /ingest</code> 和 <code>GET /health</code>；完整接口约定见 <code>docs/super-copy-agent-api.md</code>。远程地址请使用 HTTPS 并设置 Token。「记个想法」也使用此地址，payload 带 <code>target: "idea"</code>，接收端应分流到想法教练队列。</p>
       </section>
 
       <section class="card">
