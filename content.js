@@ -1053,8 +1053,11 @@
       if (activeIdeaDialog !== state) return;
 
       if (res && res.ok) {
+        // The receiver dedupes by id; retrying the same idea is a no-op.
+        // Say so instead of reporting a fresh hand-off that did not happen.
+        const duplicate = res.response && res.response.status === 'duplicate';
         closeIdeaDialog();
-        showToast('已交给想法教练', { timeout: 3500 });
+        showToast(duplicate ? '这条想法已经记过了' : '已交给想法教练', { timeout: 3500 });
         return;
       }
 
