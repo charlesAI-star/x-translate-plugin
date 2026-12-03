@@ -1,6 +1,6 @@
 {
   "name": "x-translate-plugin",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Chrome extension that translates X/Twitter posts and sends posts/articles to a local or remote knowledge-base or idea-coach agent.",
   "license": "MIT",
