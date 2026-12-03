@@ -236,12 +236,24 @@
         <div class="setting-row">
           <div class="setting-copy">
             <div class="setting-title">启用超级复制</div>
-            <div class="setting-desc">推文操作栏显示「存知识库 / 记个想法」，文章标题旁显示「存全文 / 记个想法」；点击时发送。</div>
+            <div class="setting-desc">推文操作栏显示「存知识库」，文章标题旁显示「存全文」；「记个想法」由下方开关单独控制。</div>
           </div>
           <label class="switch">
             <input id="superCopyEnabled" type="checkbox">
             <span class="slider"></span>
             <span class="sr-only">启用超级复制</span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-copy">
+            <div class="setting-title">显示「记个想法」</div>
+            <div class="setting-desc">在「启用超级复制」打开后，额外显示「记个想法」，把内容作为上下文交给想法教练。关掉后只保留「存知识库 / 存全文」。</div>
+          </div>
+          <label class="switch">
+            <input id="superCopyIdeaEnabled" type="checkbox">
+            <span class="slider"></span>
+            <span class="sr-only">显示记个想法</span>
           </label>
         </div>
 

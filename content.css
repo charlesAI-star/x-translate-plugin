@@ -218,6 +218,11 @@ html.xtr-no-supercopy .xtr-article-idea {
   display: none !important;
 }
 
+html.xtr-no-idea .xtr-idea,
+html.xtr-no-idea .xtr-article-idea {
+  display: none !important;
+}
+
 html.xtr-hide-provider .xtr-block .xtr-provider,
 html.xtr-hide-provider .xtr-block .xtr-sep {
   display: none !important;

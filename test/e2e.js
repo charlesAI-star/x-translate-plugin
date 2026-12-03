@@ -19,6 +19,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 
 const ROOT = path.resolve(__dirname, '..');
+// Read once so bumping manifest.json cannot leave a stale assertion behind.
+const MANIFEST_VERSION = JSON.parse(
+  fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8')
+).version;
 const TEST_HOST = 'x.test';
 const FIXTURE = path.join(__dirname, 'fixture.html');
 
@@ -423,6 +427,7 @@ async function main() {
     assert.ok(await optionsPage.$$eval('#targetLang option', (els) => els.length) >= 20);
     assert.equal(await optionsPage.$eval('#targetLang', (el) => el.value), 'zh-CN');
     assert.equal(await optionsPage.$eval('#superCopyMode', (el) => el.value), 'full');
+    assert.equal(await optionsPage.$eval('#superCopyIdeaEnabled', (el) => el.checked), true);
 
     // The LLM panel can list models from the configured /v1/models endpoint.
     await optionsPage.click('#loadModels');
@@ -801,7 +806,7 @@ async function main() {
       '第一行😀\n第二行\n看这个：https://example.com/full/path?x=1'
     );
     assert.equal(ideaTweetCapture.processingMode, undefined);
-    assert.equal(ideaTweetCapture.client.version, '0.5.0');
+    assert.equal(ideaTweetCapture.client.version, MANIFEST_VERSION);
     console.log('✓ 推文记个想法发送 target=idea、输入和选中原文');
 
     // Duplicate: the receiver reports the id was already accepted. The UI must
@@ -821,6 +826,38 @@ async function main() {
     assert.equal(ingestRequests.length, 4);
     assert.equal(ingestRequests[3].body.idea.text, '重复的想法');
     console.log('✓ 重复的想法提示已经记过，不假装重新交接');
+
+    // Independent toggle: hiding the idea entry must not touch 存知识库.
+    const noIdea = JSON.parse(JSON.stringify(settings));
+    noIdea.superCopy.ideaEnabled = false;
+    await setSettings(browser, extId, noIdea);
+    await copyPage.waitForFunction(
+      () => document.documentElement.classList.contains('xtr-no-idea'),
+      { timeout: 5000 }
+    );
+    const ideaHidden = await copyPage.$$eval(
+      'button[data-xtr-copy="idea-tweet"]',
+      (els) => els.length > 0 && els.every((el) => el.offsetParent === null)
+    );
+    assert.ok(ideaHidden, '关闭后「记个想法」按钮应不可见');
+    const superStillVisible = await copyPage.$$eval(
+      'button[data-xtr-copy="super-tweet"]',
+      (els) => els.some((el) => el.offsetParent !== null)
+    );
+    assert.ok(superStillVisible, '关闭「记个想法」不应影响「存知识库」');
+    console.log('✓ 关闭「记个想法」后入口隐藏，存知识库保留');
+
+    await setSettings(browser, extId, settings);
+    await copyPage.waitForFunction(
+      () => !document.documentElement.classList.contains('xtr-no-idea'),
+      { timeout: 5000 }
+    );
+    const ideaBack = await copyPage.$$eval(
+      'button[data-xtr-copy="idea-tweet"]',
+      (els) => els.some((el) => el.offsetParent !== null)
+    );
+    assert.ok(ideaBack, '重新开启后「记个想法」按钮应恢复');
+    console.log('✓ 重新开启「记个想法」后入口恢复');
     await copyPage.close();
 
     const copyArticlePage = await browser.newPage();

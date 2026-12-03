@@ -108,11 +108,12 @@
     html.classList.toggle('xtr-disabled', !settings.enabled);
     html.classList.toggle('xtr-hide-provider', !settings.showProviderLabel);
     html.classList.toggle('xtr-no-supercopy', !settings.superCopy.enabled);
+    html.classList.toggle('xtr-no-idea', !settings.superCopy.ideaEnabled);
   }
 
   function onSettingsChanged(prev, next) {
     applyClasses();
-    if (!next.enabled || !next.superCopy.enabled) closeIdeaDialog();
+    if (!next.enabled || !next.superCopy.enabled || !next.superCopy.ideaEnabled) closeIdeaDialog();
     const resetNeeded = prev.targetLang !== next.targetLang
       || prev.provider !== next.provider
       || prev.skipTargetLang !== next.skipTargetLang
@@ -951,6 +952,7 @@
       });
       return;
     }
+    if (!settings.superCopy.ideaEnabled) return;
     if (!String(settings.superCopy.endpoint || '').trim()) {
       showToast('请先配置 Agent 接收地址', {
         actionLabel: '打开设置',

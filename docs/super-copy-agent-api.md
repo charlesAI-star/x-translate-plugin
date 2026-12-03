@@ -36,7 +36,7 @@
 | `Content-Type` | 是 | `application/json; charset=utf-8` |
 | `Authorization` | 否 | 配置了 Token 时为 `Bearer <token>` |
 | `Idempotency-Key` | 否 | 扩展会填为 capture 的 `id`，接收端可用它做幂等 |
-| `X-XTR-Client` | 否 | 例如 `x-translate-plugin/0.5.0`，仅用于日志 |
+| `X-XTR-Client` | 否 | 例如 `x-translate-plugin/0.5.1`，仅用于日志 |
 
 请求体上限建议 **2 MB**；超过返回 `413`。扩展会把超长正文截断并标记 `content.truncated: true`。
 
@@ -75,7 +75,7 @@
   "processingMode": "full",
   "client": {
     "name": "x-translate-plugin",
-    "version": "0.5.0"
+    "version": "0.5.1"
   }
 }
 ```
@@ -204,7 +204,7 @@
   ],
   "thread": null,
   "processingMode": "classify",
-  "client": { "name": "x-translate-plugin", "version": "0.5.0" }
+  "client": { "name": "x-translate-plugin", "version": "0.5.1" }
 }
 ```
 
@@ -260,7 +260,7 @@
     "text": "这个思路可以用在周报自动化上",
     "excerpt": "用户选中的原文，最多 1000 字"
   },
-  "client": { "name": "x-translate-plugin", "version": "0.5.0" }
+  "client": { "name": "x-translate-plugin", "version": "0.5.1" }
 }
 ```
 
@@ -491,5 +491,6 @@ curl -i -s -X POST http://127.0.0.1:8787/ingest \
 - 新增字段属于向后兼容；接收端应忽略未知字段。
 - 破坏性变更会使用新的 `schema` 值。
 - 0.5 起新增 `target` 与 `idea`；`target: "idea"` 的投递应进入想法教练队列，而不是知识库。
+- 0.5.1 新增独立「显示记个想法」设置，协议不变；关闭后扩展不再显示想法入口。
 - 扩展当前阶段发送：推文/文章正文、永久链接、作者、发布时间、正文外链、引用推文、图片；「记个想法」额外发送 `target`、`idea.text` 和 `idea.excerpt`。
 - 整串 thread 已预留 `thread` 字段，后续版本填充；接收端现在可以忽略。

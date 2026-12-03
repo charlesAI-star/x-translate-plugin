@@ -33,6 +33,7 @@
     azureRegion: $('azureRegion'),
     mymemoryEmail: $('mymemoryEmail'),
     superCopyEnabled: $('superCopyEnabled'),
+    superCopyIdeaEnabled: $('superCopyIdeaEnabled'),
     superCopyEndpoint: $('superCopyEndpoint'),
     superCopyToken: $('superCopyToken'),
     superCopyMode: $('superCopyMode'),
@@ -115,6 +116,7 @@
     els.azureRegion.value = next.azure.region;
     els.mymemoryEmail.value = next.mymemory.email;
     els.superCopyEnabled.checked = !!next.superCopy.enabled;
+    els.superCopyIdeaEnabled.checked = !!next.superCopy.ideaEnabled;
     els.superCopyEndpoint.value = next.superCopy.endpoint;
     els.superCopyToken.value = next.superCopy.token;
     els.superCopyMode.value = next.superCopy.mode || 'full';
@@ -154,6 +156,7 @@
       },
       superCopy: {
         enabled: els.superCopyEnabled.checked,
+        ideaEnabled: els.superCopyIdeaEnabled.checked,
         endpoint: els.superCopyEndpoint.value,
         token: els.superCopyToken.value,
         mode: els.superCopyMode.value,
