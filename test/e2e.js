@@ -427,6 +427,7 @@ async function main() {
     assert.ok(await optionsPage.$$eval('#targetLang option', (els) => els.length) >= 20);
     assert.equal(await optionsPage.$eval('#targetLang', (el) => el.value), 'zh-CN');
     assert.equal(await optionsPage.$eval('#superCopyMode', (el) => el.value), 'full');
+    assert.equal(await optionsPage.$eval('#superCopyIdeaEnabled', (el) => el.checked), true);
 
     // The LLM panel can list models from the configured /v1/models endpoint.
     await optionsPage.click('#loadModels');

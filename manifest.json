@@ -3,7 +3,7 @@
   "name": "X 翻译 — 推文自动翻译",
   "short_name": "X 翻译",
   "version": "0.5.1",
-  "description": "在 X（Twitter）时间线上自动翻译外语推文，并支持把推文/文章超级复制或记个想法发送到本地 Agent。",
+  "description": "在 X（Twitter）时间线上自动翻译外语推文，并支持把推文/文章超级复制或记个想法发送到本地或远程 Agent。",
   "minimum_chrome_version": "116",
   "permissions": [
     "storage"

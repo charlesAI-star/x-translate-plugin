@@ -34,6 +34,7 @@ test('mergeSettings fills defaults and validates values', () => {
 test('super copy settings use safe defaults and normalize input', () => {
   const defaults = shared.mergeSettings({});
   assert.equal(defaults.superCopy.enabled, false);
+  assert.equal(defaults.superCopy.ideaEnabled, true);
   assert.equal(defaults.superCopy.endpoint, '');
   assert.equal(defaults.superCopy.token, '');
   assert.equal(defaults.superCopy.mode, 'full');
@@ -43,6 +44,7 @@ test('super copy settings use safe defaults and normalize input', () => {
   const s = shared.mergeSettings({
     superCopy: {
       enabled: true,
+      ideaEnabled: false,
       endpoint: '  http://127.0.0.1:8787/ingest  ',
       token: '  secret  ',
       mode: 'classify',
@@ -51,14 +53,16 @@ test('super copy settings use safe defaults and normalize input', () => {
     }
   });
   assert.equal(s.superCopy.enabled, true);
+  assert.equal(s.superCopy.ideaEnabled, false);
   assert.equal(s.superCopy.endpoint, 'http://127.0.0.1:8787/ingest');
   assert.equal(s.superCopy.token, 'secret');
   assert.equal(s.superCopy.mode, 'classify');
   assert.equal(s.superCopy.includeQuoted, false);
   assert.equal(s.superCopy.includeMedia, false);
 
-  const bad = shared.mergeSettings({ superCopy: { enabled: 'yes', mode: 'everything', includeQuoted: 'no' } });
+  const bad = shared.mergeSettings({ superCopy: { enabled: 'yes', ideaEnabled: 'no', mode: 'everything', includeQuoted: 'no' } });
   assert.equal(bad.superCopy.enabled, false);
+  assert.equal(bad.superCopy.ideaEnabled, true);
   assert.equal(bad.superCopy.mode, 'full');
   assert.equal(bad.superCopy.includeQuoted, true);
 
